@@ -22,7 +22,8 @@ import { findTask } from "./lib/task.mjs";
 
 const env = process.env;
 /** SessionStart's answer is due this long after the process started (Node's own startup included). */
-const DEADLINE_MS = Number(env.JADE_PLUGIN_DEADLINE_MS) > 0 ? Number(env.JADE_PLUGIN_DEADLINE_MS) : 650;
+/** Windows starts processes slowly (Node itself, the refresh worker), so it answers sooner to stay under a second. */
+const DEADLINE_MS = Number(env.JADE_PLUGIN_DEADLINE_MS) > 0 ? Number(env.JADE_PLUGIN_DEADLINE_MS) : process.platform === "win32" ? 500 : 650;
 /** Hard stops per event, whatever is still running (fail open). SessionEnd has 1.5 s in all. */
 const HARD_STOP_MS = { "session-start": 2500, stop: 2500, "pre-compact": 4000, "session-end": 1200 };
 const CACHE_MAX_AGE_MS = 24 * 3600_000;
@@ -31,6 +32,8 @@ const CHECKPOINT_EVERY_MS = 5 * 60_000;
 const TASK_RECHECK_MS = 2 * 60_000;
 const HEARTBEAT_EVERY_MS = 10 * 60_000;
 const CLIENT = "Claude Code";
+/** Work SessionStart leaves until its answer is on stdout. */
+let afterAnswer = null;
 
 /** Reads the hook's JSON input; {} when there is none (run by hand) or it isn't JSON. */
 function readStdin(ms = 400) {
@@ -122,7 +125,8 @@ async function sessionStart(input, store, auth) {
   }
   // Offline, slow or failing: the last brief for this repo, labelled with its age.
   const cached = store.loadBrief(auth.server, root, kid, CACHE_MAX_AGE_MS);
-  if (res.timeout) spawnWorker(store, { kind: "refresh", cwd, sid });
+  // The refresh starts after the answer is written (starting a process is slow on Windows).
+  if (res.timeout) afterAnswer = () => spawnWorker(store, { kind: "refresh", cwd, sid });
   if (!cached) return null;
   store.updateSession(sid, { task: cached.brief.task, taskCheckedAt: Date.now(), root, repo: info?.repo ?? "", branch: info?.branch ?? "" });
   return formatContext(cached.brief, { cachedAgeMs: cached.age });
@@ -374,6 +378,7 @@ async function main() {
     case "session-start": {
       const context = await sessionStart(input, store, auth);
       if (context) await write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }));
+      afterAnswer?.();
       return;
     }
     case "post-tool-use":
