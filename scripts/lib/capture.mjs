@@ -109,6 +109,13 @@ export function progressText(files, commands) {
   return clip(line, 480);
 }
 
+/** The progress line for events (the files travel separately, as paths). */
+export function progressSummary(files, commands) {
+  const f = files ? `Editing ${files} file${files === 1 ? "" : "s"}` : "";
+  const c = commands ? `${commands} command${commands === 1 ? "" : "s"} run` : "";
+  return f && c ? `${f} · ${c}.` : f ? `${f}.` : c ? `Working: ${c}.` : "Working.";
+}
+
 /** A fingerprint of the branch's changes: a checkpoint is only worth saving when this moved. */
 export const statsSignature = (stats) => hash(stats.map((f) => `${f.path}:${f.added}:${f.removed}`).join("\n")).slice(0, 24);
 

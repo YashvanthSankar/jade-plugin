@@ -21,7 +21,7 @@ export async function fakeJade(routes = {}) {
     req.on("data", (d) => (raw += d));
     req.on("end", async () => {
       const u = new URL(req.url, "http://x");
-      const c = { method: req.method, path: u.pathname, query: Object.fromEntries(u.searchParams), auth: req.headers.authorization ?? null, body: raw ? JSON.parse(raw) : undefined };
+      const c = { method: req.method, path: u.pathname, query: Object.fromEntries(u.searchParams), auth: req.headers.authorization ?? null, session: req.headers["x-jade-session"] ?? null, body: raw ? JSON.parse(raw) : undefined };
       calls.push(c);
       const h = routes[`${req.method} ${u.pathname}`];
       const r = h ? h(c) : { status: 404, body: { error: "not_found" } };
@@ -119,8 +119,9 @@ export function holdingRoutes({ brief, runRepo = "orbit-app", extra = {} } = {})
     "GET /api/v1/agents/me/tasks": () => ({ body: { tasks: [{ ref: "ORB-12", title: "Move sign-in to passkeys", status: "in_progress", projectId: "p1" }] } }),
     "GET /api/v1/tasks/ORB-12/runs": () => ({ body: { runs: [{ id: "r1", repo: runRepo, branch: runRepo ? "feat/orb-12-passkeys" : null, endedAt: null }] } }),
     "GET /api/v1/projects": () => ({ body: { projects: [{ id: "p1", key: "ORB", name: "Orbit" }] } }),
-    "GET /api/v1/brief": () => ({ body: brief ?? { task: "ORB-12", budget: 1500, tokens: 120, text: "Done: registration endpoint.\nNext: verify assertions.", items: [{}, {}], leftOut: [], deliveryId: "d1" } }),
+    "POST /api/v1/brief": () => ({ body: brief ?? { task: "ORB-12", budget: 1500, tokens: 120, text: "Done: registration endpoint.\nNext: verify assertions.", items: [{}, {}], leftOut: [], deliveryId: "d1" } }),
     "POST /api/v1/tasks/ORB-12/progress": () => ({ body: { run: { id: "r1" } } }),
+    "POST /api/v1/events": () => ({ status: 201, body: { accepted: 1 } }),
     "POST /api/v1/tasks/ORB-12/checkpoint": () => ({ status: 201, body: { checkpoint: { id: "n1" } } }),
     ...extra,
   };

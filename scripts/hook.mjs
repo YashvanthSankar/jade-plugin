@@ -12,8 +12,9 @@ import { closeSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ApiError, call } from "./lib/api.mjs";
-import { budgetFromEnv, fetchBrief, formatContext } from "./lib/brief.mjs";
-import { checkpointDraft, clip, manualCheckpointIn, progressText, redactSecrets, statsSignature } from "./lib/capture.mjs";
+import { budgetFromEnv, fetchBrief, formatContext, pausedLine } from "./lib/brief.mjs";
+import { repoClaudeMdHashes } from "./lib/claudemd.mjs";
+import { checkpointDraft, clip, manualCheckpointIn, progressSummary, progressText, redactSecrets, statsSignature } from "./lib/capture.mjs";
 import { dataDir, disabled, resolveAuth } from "./lib/config.mjs";
 import { changedFiles, diffStats, repoInfo, repoRelative, secretishPath } from "./lib/git.mjs";
 import { Store, hash } from "./lib/state.mjs";
@@ -28,6 +29,7 @@ const CACHE_MAX_AGE_MS = 24 * 3600_000;
 const PROGRESS_EVERY_MS = 2 * 60_000;
 const CHECKPOINT_EVERY_MS = 5 * 60_000;
 const TASK_RECHECK_MS = 2 * 60_000;
+const HEARTBEAT_EVERY_MS = 10 * 60_000;
 const CLIENT = "Claude Code";
 
 /** Reads the hook's JSON input; {} when there is none (run by hand) or it isn't JSON. */
@@ -70,12 +72,13 @@ const meta = (info) => ({ client: CLIENT, ...(info?.repo ? { repo: info.repo.sli
 /* ---------------------------------------------------------------- SessionStart */
 
 /** The live path: which task, which files, then the brief. `{ task: null }` when this key holds none here. */
-async function liveBrief(auth, cwd, timeoutMs, infoP = repoInfo(cwd)) {
+async function liveBrief(auth, cwd, timeoutMs, infoP = repoInfo(cwd), session = undefined) {
   const filesP = infoP.then((i) => (i ? changedFiles(i.root) : []));
   const ref = await findTask(auth, infoP, timeoutMs);
   const info = await infoP;
   if (!ref) return { task: null, info };
-  const brief = await fetchBrief(auth, ref, await filesP, { timeoutMs, budget: budgetFromEnv(env) });
+  const claudeMd = info ? repoClaudeMdHashes(info.root) : [];
+  const brief = await fetchBrief(auth, ref, await filesP, { timeoutMs, budget: budgetFromEnv(env), claudeMd, session });
   return { task: ref, brief, info };
 }
 
@@ -87,7 +90,7 @@ async function sessionStart(input, store, auth) {
   const kid = keyId(auth);
   let info = null;
   const infoP = repoInfo(cwd).then((i) => (info = i));
-  const live = liveBrief(auth, cwd, 4000, infoP).then(
+  const live = liveBrief(auth, cwd, 4000, infoP, sid).then(
     (v) => ({ ok: v }),
     (e) => ({ err: e }),
   );
@@ -105,6 +108,11 @@ async function sessionStart(input, store, auth) {
       return null;
     }
     if (!brief) return null;
+    if (brief.paused) {
+      // A person paused this run: no brief (and no cached one), one line saying so.
+      store.dropBrief(auth.server, root);
+      return pausedLine(task);
+    }
     store.saveBrief(auth.server, root, kid, brief);
     return formatContext(brief);
   }
@@ -158,20 +166,34 @@ const dropTask = (store, sid) => store.updateSession(sid, { task: null, taskChec
 
 const gone = (e) => e instanceof ApiError && (e.status === 404 || e.status === 409 || e.status === 403);
 
-/** Sends files touched (and commands run) since the last update as one progress line, at most every 2 minutes. */
+/**
+ * Sends what happened since the last update, at most every 2 minutes: `POST /events` with a progress line and the
+ * files touched (paths only). Servers without events get the older one-line progress (file names in the text). The
+ * events call doesn't renew the task's claim, so a progress line (no file names) also goes out every 10 minutes.
+ */
 async function flushProgress(store, auth, sid, cwd, { force = false } = {}) {
   const { st, info, task } = await sessionContext(store, auth, sid, cwd);
   if (!task) return;
   const touched = store.touched(sid);
   const cmds = store.ticks(sid, "cmds");
   const newFiles = touched.slice(Number(st.progressFiles ?? 0));
-  const newCmds = cmds - Number(st.progressCmds ?? 0);
-  if (!newFiles.length && newCmds <= 0) return;
+  const newCmds = Math.max(0, cmds - Number(st.progressCmds ?? 0));
+  if (!newFiles.length && !newCmds) return;
   if (!force && !store.claimWindow(sid, "progress", PROGRESS_EVERY_MS)) return;
-  const note = progressText(newFiles, Math.max(0, newCmds));
-  if (!note) return;
+  const summary = progressSummary(newFiles.length, newCmds);
+  const legacy = () => call(auth, "POST", `/tasks/${encodeURIComponent(task)}/progress`, { session: sid, body: { note: progressText(newFiles, newCmds), ...meta(info) } });
   try {
-    await call(auth, "POST", `/tasks/${encodeURIComponent(task)}/progress`, { body: { note, ...meta(info) } });
+    try {
+      const events = [{ kind: "progress", text: summary }];
+      if (newFiles.length) events.push({ kind: "files", files: newFiles.slice(0, 100).map((path) => ({ path })) });
+      await call(auth, "POST", "/events", { session: sid, body: { task, client: CLIENT, events } });
+      if (force || store.claimWindow(sid, "heartbeat", HEARTBEAT_EVERY_MS)) {
+        await call(auth, "POST", `/tasks/${encodeURIComponent(task)}/progress`, { session: sid, body: { note: summary, ...meta(info) } });
+      }
+    } catch (e) {
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 405) && e.body?.code !== "paused")) throw e;
+      await legacy();
+    }
     store.updateSession(sid, { progressFiles: touched.length, progressCmds: cmds });
   } catch (e) {
     if (gone(e)) dropTask(store, sid);
@@ -196,7 +218,7 @@ async function maybeCheckpoint(store, auth, sid, cwd, message, { force = false }
   if (!draft.done) return;
   if (!force && !store.claimWindow(sid, "checkpoint", CHECKPOINT_EVERY_MS)) return;
   try {
-    await call(auth, "POST", `/tasks/${encodeURIComponent(task)}/checkpoint`, { body: { done: draft.done, next: draft.next, ...(draft.files.length ? { files: draft.files } : {}) } });
+    await call(auth, "POST", `/tasks/${encodeURIComponent(task)}/checkpoint`, { session: sid, body: { done: draft.done, next: draft.next, ...(draft.files.length ? { files: draft.files } : {}) } });
     store.updateSession(sid, { checkpointSig: sig, checkpointAt: Date.now() });
   } catch (e) {
     if (gone(e)) dropTask(store, sid);
@@ -320,11 +342,11 @@ async function worker(jobPath, store, auth) {
     const info = await repoInfo(cwd);
     const root = info?.root ?? cwd;
     const r = await liveBrief(auth, cwd, 15_000, Promise.resolve(info));
-    if (r.task && r.brief) {
+    if (r.task && r.brief && !r.brief.paused) {
       store.saveBrief(auth.server, root, keyId(auth), r.brief);
       const st = store.loadSession(sid);
       if (!st.task) store.updateSession(sid, { task: r.task, taskCheckedAt: Date.now() });
-    } else if (!r.task) store.dropBrief(auth.server, root);
+    } else if (!r.task || r.brief?.paused) store.dropBrief(auth.server, root);
     return;
   }
   const force = job.kind !== "stop";

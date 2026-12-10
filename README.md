@@ -72,8 +72,8 @@ from it). `JADE_SERVER` can only choose among servers jadectl connected: a key i
 
 | When | What the plugin does | Sent to Jade |
 | :- | :- | :- |
-| **Session start** (new, `/clear`, after compaction) | Finds the task this machine's key holds *for this repo*, asks Jade for its brief for the files your branch changed, and adds it to the session (at most 10,000 characters). Answers within ~0.65 s of starting; if Jade is slow or offline it uses the last brief for this repo (labelled with its age) and refreshes it in the background. | Task ref, changed file paths |
-| **After Edit / Write / Bash** (in the background) | Notes which repo files were edited and how many commands ran; sends one progress line at most every 2 minutes ("Editing src/auth.ts, …"). This also keeps the task's claim alive. | File paths, a command count |
+| **Session start** (new, `/clear`, after compaction) | Finds the task this machine's key holds *for this repo*, asks Jade for its brief for the files your branch changed (leaving out what your CLAUDE.md already says), and adds it to the session (at most 10,000 characters). Answers within ~0.65 s of starting; if Jade is slow or offline it uses the last brief for this repo (labelled with its age) and refreshes it in the background. | Task ref, changed file paths, hashes of your CLAUDE.md lines (never the lines) |
+| **After Edit / Write / Bash** (in the background) | Notes which repo files were edited and how many commands ran; at most every 2 minutes sends them to the task's page as events ("Editing 3 files", and the paths). A progress line every 10 minutes keeps the task's claim alive. | File paths, a command count |
 | **End of each turn** (Stop) | In a detached background process: if this session edited files and the branch changed since the last checkpoint, saves a checkpoint draft: *done* from the first paragraph of Claude's last message (at most 300 characters, secrets removed), *next* if Claude stated one, and the changed files with line counts. At most every 5 minutes. | Summary text, file paths, line counts |
 | **Before compaction** | Writes a snapshot of the session's state to disk (local only) and saves a checkpoint, so the compacted session and the brief after it have the latest. Prints nothing (printing would change the summary). | As above |
 | **Session end** | Flushes any pending progress and checkpoint in the background. | As above |
@@ -88,6 +88,8 @@ It also adds:
 - **A skill** (`/jade:jade`), which tells Claude how to record plan steps, decisions with their reasons, and
   questions for you with `jadectl`, and how to treat comments people leave on the task.
 
+If a person paused the task, the session gets one line saying so instead of the brief.
+
 If Claude saves its own checkpoint (`jadectl checkpoint`, or the MCP `checkpoint` tool), the automatic draft
 stands down until the branch changes again. A session that only reads or talks never saves one.
 
@@ -97,7 +99,7 @@ One Claude Code key serves every repo on your machine, so the plugin only uses a
 this repo: the branch names it (`feat/orb-12-passkeys`), it was claimed from this repo, or its project's key or
 name is in the repo name (`orb-api`, `orbit-app`). Otherwise it sends nothing at all, even when the key holds
 only one task: no brief request, no progress, no checkpoint. If two tasks match, it does nothing too. Claim one
-here with `npx jadectl@0.1 next` (or ask Claude to "take the next Jade task") and the plugin picks it up.
+here with `npx jadectl@0.1.2 next` (or ask Claude to "take the next Jade task") and the plugin picks it up.
 
 ## Privacy
 
@@ -156,7 +158,7 @@ Everything else runs in the background.
 **Do I need the brief endpoint?** The brief comes from Jade's `GET /api/v1/brief`. On a Jade server that doesn't
 have it yet, the plugin uses the task's resume packet (last checkpoint, notes and project memory) instead.
 
-**Codex, Cursor?** They have no hooks like Claude Code's. Use `npx jadectl next` and `npx jadectl status`, and
+**Codex, Cursor?** They have no hooks like Claude Code's. Use `npx jadectl@0.1.2 next` and `npx jadectl@0.1.2 brief`, and
 paste `npx jadectl agent-guide` into the repo's AGENTS.md.
 
 **Will it touch my repo?** No. It only reads git (with `--no-optional-locks`, so it never takes git's index lock

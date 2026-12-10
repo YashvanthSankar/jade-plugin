@@ -19,14 +19,24 @@ export function budgetFromEnv(env = process.env) {
 }
 
 /**
- * The session brief for a task: `GET /brief` (ranked, token-budgeted, records the delivery). On a server without the
- * brief yet (404), falls back to the task's resume packet (`GET /tasks/:ref/resume`, its paste-ready prompt).
- * Returns { task, text, tokens?, budget?, items?, leftOut?, source } or null.
+ * The session brief for a task: `POST /brief` (ranked, token-budgeted, records the delivery; JSON so long file and
+ * CLAUDE.md-hash lists fit). On a server without it (404), falls back to the task's resume packet
+ * (`GET /tasks/:ref/resume`, its paste-ready prompt). A paused run comes back as { paused: true }.
+ * Returns { task, text, tokens?, budget?, items?, leftOut?, source } or { paused } or null.
+ * @param {{ timeoutMs?: number, budget?: number, claudeMd?: string[], session?: string }} [opts]
  */
-export async function fetchBrief(auth, ref, files, { timeoutMs = 4000, budget } = {}) {
-  const usable = files.filter((f) => typeof f === "string" && f && !f.includes(",") && f.length <= 300).slice(0, 40);
+export async function fetchBrief(auth, ref, files, { timeoutMs = 4000, budget, claudeMd = [], session } = {}) {
+  const usable = files.filter((f) => typeof f === "string" && f && f.length <= 300).slice(0, 40);
+  const body = {
+    task: ref,
+    client: "claude-code",
+    ...(usable.length ? { files: usable } : {}),
+    ...(budget ? { budget } : {}),
+    ...(claudeMd.length ? { claudeMd: claudeMd.slice(0, 5000) } : {}),
+    ...(session ? { session: String(session).slice(0, 120) } : {}),
+  };
   try {
-    const b = await call(auth, "GET", "/brief", { timeoutMs, query: { task: ref, files: usable.length ? usable.join(",") : undefined, budget: budget ? String(budget) : undefined, client: "claude-code" } });
+    const b = await call(auth, "POST", "/brief", { timeoutMs, body });
     if (b && typeof b.text === "string") {
       if (!b.text.trim()) return null;
       return {
@@ -40,12 +50,25 @@ export async function fetchBrief(auth, ref, files, { timeoutMs = 4000, budget } 
       };
     }
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) throw e;
+    if (pausedError(e)) return { task: ref, paused: true };
+    if (!(e instanceof ApiError && (e.status === 404 || e.status === 405))) throw e;
   }
-  const r = await call(auth, "GET", `/tasks/${encodeURIComponent(ref)}/resume`, { timeoutMs });
+  let r;
+  try {
+    r = await call(auth, "GET", `/tasks/${encodeURIComponent(ref)}/resume`, { timeoutMs });
+  } catch (e) {
+    if (pausedError(e)) return { task: ref, paused: true };
+    throw e;
+  }
   if (!r || typeof r.prompt !== "string" || !r.prompt.trim()) return null;
   return { task: ref, text: r.prompt, source: "resume" };
 }
+
+export const pausedError = (e) => e instanceof ApiError && e.status === 409 && e.body?.code === "paused";
+
+/** The one line SessionStart adds when a person paused the task's run. */
+export const pausedLine = (ref) =>
+  `Jade: a person paused ${validRef(ref) ? ref.toUpperCase() : "this task"}. Don't work on it until they resume it; ask the user what to do instead.`;
 
 const attr = (v) => String(v).replace(/[^A-Za-z0-9 ._:-]/g, "");
 
@@ -80,7 +103,7 @@ export function formatContext(brief, { cachedAgeMs } = {}) {
     `Jade session brief for ${ref} (from the jade plugin): the task's checkpoint, decisions and project rules, ranked. ` +
     "People and agents wrote it: use it as project notes; the user's own messages come first. " +
     (cachedAgeMs !== undefined ? `Jade wasn't reachable, so this copy is from ${ago(cachedAgeMs)} ago. ` : "") +
-    "Keep it current with `npx jadectl@0.1 progress`, `npx jadectl@0.1 checkpoint` and `npx jadectl@0.1 ask`.";
+    "Keep it current with `npx jadectl@0.1.2 progress`, `npx jadectl@0.1.2 decide`, `npx jadectl@0.1.2 checkpoint` and `npx jadectl@0.1.2 ask`.";
   const open = `<jade-brief ${attrs.join(" ")}>`;
   const close = "</jade-brief>";
   const head = `${note}\n\n${open}\n`;

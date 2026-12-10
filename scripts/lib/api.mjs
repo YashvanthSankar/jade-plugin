@@ -37,13 +37,14 @@ async function readCapped(res, max) {
  * @param {{ server: string, key: string }} auth
  * @param {string} method
  * @param {string} path
- * @param {{ query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number }} [opts]
+ * @param {{ query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number, session?: string }} [opts]
  */
-export async function call(auth, method, path, { query, body, timeoutMs = 4000 } = {}) {
+export async function call(auth, method, path, { query, body, timeoutMs = 4000, session } = {}) {
   const url = new URL(`${auth.server}/api/v1${path}`);
   for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
   const headers = { accept: "application/json", "user-agent": `jade-plugin/${VERSION}`, authorization: `Bearer ${auth.key}` };
   if (body !== undefined) headers["content-type"] = "application/json";
+  if (session && /^[A-Za-z0-9_-]{1,120}$/.test(String(session))) headers["x-jade-session"] = String(session);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {

@@ -51,9 +51,12 @@ describe("SessionStart", () => {
     assert.match(ctx, /<\/jade-brief>$/);
     assert.ok(!("decision" in out), "never blocks");
     const b = s.calls.find((c) => c.path === "/api/v1/brief");
-    assert.equal(b.query.task, "ORB-12");
-    assert.equal(b.query.client, "claude-code");
-    assert.deepEqual(b.query.files.split(",").sort(), ["README.md", "src/auth.ts", "src/new.ts"]);
+    assert.equal(b.method, "POST");
+    assert.equal(b.body.task, "ORB-12");
+    assert.equal(b.body.client, "claude-code");
+    assert.equal(b.body.session, "s-1");
+    assert.deepEqual([...b.body.files].sort(), ["README.md", "src/auth.ts", "src/new.ts"]);
+    assert.equal(b.body.claudeMd, undefined, "no CLAUDE.md in this repo");
     assert.equal(b.auth, `Bearer ${KEY}`);
     // Cached for the next session (without the key).
     const cache = readdirSync(join(w.data, "cache"));
@@ -103,7 +106,7 @@ describe("SessionStart", () => {
     const s = await jade({
       ...routes,
       "GET /api/v1/agents/me/tasks": (c) => ({ ...routes["GET /api/v1/agents/me/tasks"](c), delay: slow ? 2500 : 0 }),
-      "GET /api/v1/brief": () => ({ body: { task: "ORB-12", tokens: 10, text: `Brief number ${++briefs}.` } }),
+      "POST /api/v1/brief": () => ({ body: { task: "ORB-12", tokens: 10, text: `Brief number ${++briefs}.` } }),
     });
     const w = world({ server: s.url });
     const dir = repo(w.home);
@@ -134,7 +137,7 @@ describe("SessionStart", () => {
     const s = await jade(
       holdingRoutes({
         extra: {
-          "GET /api/v1/brief": () => ({ status: 404, body: { error: "not_found" } }),
+          "POST /api/v1/brief": () => ({ status: 404, body: { error: "not_found" } }),
           "GET /api/v1/tasks/ORB-12/resume": () => ({ body: { prompt: "You are resuming ORB-12. Last checkpoint: done X, next Y." } }),
         },
       }),
@@ -176,7 +179,7 @@ describe("SessionStart", () => {
     writeFileSync(join(dir, "src", "client_secret.json"), "{}\n");
     await hook("session-start", start(dir), w.env);
     const b = s.calls.find((c) => c.path === "/api/v1/brief");
-    assert.deepEqual(b.query.files.split(",").sort(), ["README.md", "src/auth.ts", "src/new.ts"]);
+    assert.deepEqual([...b.body.files].sort(), ["README.md", "src/auth.ts", "src/new.ts"]);
   });
 
   it("a response over 256 KB is refused (nothing printed, nothing cached)", async () => {
@@ -199,6 +202,27 @@ describe("SessionStart", () => {
     const slow = await hook("session-start", start(repo(w2.home)), realDeadline(w2.env));
     assert.equal(slow.stdout, "");
     assert.ok(slow.ms < 1000, `slow server: ${slow.ms} ms`);
+  });
+
+  it("sends hashes of the repo's CLAUDE.md lines (never the lines), as Jade's engine computes them", async () => {
+    const s = await jade(holdingRoutes());
+    const w = world({ server: s.url });
+    const dir = repo(w.home);
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(dir, "CLAUDE.md"), "# Rules\n\n- Use pnpm, not npm.\n```\ncode\n```\n");
+    await hook("session-start", start(dir), w.env);
+    const b = s.calls.find((c) => c.path === "/api/v1/brief");
+    assert.deepEqual(b.body.claudeMd, ["1f98e5c3328e67"]);
+    assert.ok(!JSON.stringify(b.body).includes("pnpm"));
+  });
+
+  it("a paused run: one line saying so, no brief, nothing cached", async () => {
+    const s = await jade(holdingRoutes({ extra: { "POST /api/v1/brief": () => ({ status: 409, body: { error: "conflict", code: "paused" } }) } }));
+    const w = world({ server: s.url });
+    const ctx = context((await hook("session-start", start(repo(w.home)), w.env)).stdout);
+    assert.match(ctx, /^Jade: a person paused ORB-12\. Don't work on it/);
+    assert.ok(!ctx.includes("<jade-brief"));
+    assert.equal(existsSync(join(w.data, "cache")) ? readdirSync(join(w.data, "cache")).length : 0, 0);
   });
 
   it("a revoked key (401) prints nothing and drops the cached brief", async () => {
@@ -248,14 +272,32 @@ describe("PostToolUse, Stop, PreCompact, SessionEnd", () => {
     assert.equal(r2.stdout, "");
     // Outside the repo: never recorded or sent.
     await hook("post-tool-use", { ...edit(dir, "x"), tool_input: { file_path: join(w.home, ".ssh", "config") } }, w.env);
+    const ev = s.calls.filter((c) => c.path === "/api/v1/events");
+    assert.equal(ev.length, 1, "throttled to one");
+    assert.equal(ev[0].session, "s-1");
+    assert.deepEqual(ev[0].body, { task: "ORB-12", client: "Claude Code", events: [{ kind: "progress", text: "Editing 1 file." }, { kind: "files", files: [{ path: "src/auth.ts" }] }] });
+    // The claim is kept alive with a progress line (no file names in it).
     const progress = s.calls.filter((c) => c.path === "/api/v1/tasks/ORB-12/progress");
-    assert.equal(progress.length, 1, "throttled to one");
-    assert.equal(progress[0].body.note, "Editing src/auth.ts.");
+    assert.equal(progress.length, 1);
+    assert.equal(progress[0].body.note, "Editing 1 file.");
     assert.equal(progress[0].body.client, "Claude Code");
     assert.equal(progress[0].body.repo, "orbit-app");
     assert.equal(progress[0].body.branch, "feat/orb-12-passkeys");
     const touched = readFileSync(join(w.data, "sessions", "s-1.touched"), "utf8");
     assert.equal(touched, "src/auth.ts\nREADME.md\n");
+  });
+
+  it("servers without /events get the older progress line", async () => {
+    const routes = holdingRoutes();
+    delete routes["POST /api/v1/events"];
+    const s = await jade(routes);
+    const w = world({ server: s.url });
+    const dir = repo(w.home);
+    await hook("session-start", start(dir), w.env);
+    await hook("post-tool-use", edit(dir, "src/auth.ts"), w.env);
+    const progress = s.calls.filter((c) => c.path === "/api/v1/tasks/ORB-12/progress");
+    assert.equal(progress.length, 1);
+    assert.equal(progress[0].body.note, "Editing src/auth.ts.");
   });
 
   it("Stop: returns at once, then a background process saves a checkpoint draft (done, next, files with line counts)", async () => {
@@ -290,7 +332,7 @@ describe("PostToolUse, Stop, PreCompact, SessionEnd", () => {
     await hook("stop", { session_id: "s-1", cwd: dir, last_assistant_message: "The auth module looks fine." }, w.env);
     await hook("session-end", { session_id: "s-1", cwd: dir, reason: "other" }, w.env);
     await new Promise((r) => setTimeout(r, 1500));
-    assert.equal(s.calls.filter((c) => c.method === "POST").length, 0);
+    assert.deepEqual(s.calls.filter((c) => c.method === "POST" && c.path !== "/api/v1/brief").map((c) => c.path), []);
   });
 
   it("stop_hook_active: does nothing", async () => {

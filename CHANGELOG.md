@@ -15,7 +15,11 @@ Security review fixes.
 - Responses over 256 KB are refused; SessionStart answers within ~0.65 s of process start; hard time limits per
   hook (PreCompact 4 s); one task lookup at a time per session; throttles and session state are lock-safe.
 - The MCP key helper runs as `node scripts/mcp-headers.mjs` from the plugin folder (no path in a shell command).
-- The skill and brief use `npx jadectl@0.1`.
+- Aligned with Jade's Notebook API: the brief is `POST /api/v1/brief` with the session id and hashes of the
+  repo's CLAUDE.md lines (cyrb53, as the server computes them); progress and files touched go to `POST /api/v1/events`
+  (with the older progress call as a fallback and a 10-minute claim keep-alive); a paused run gets one line instead
+  of a brief.
+- The skill uses `npx jadectl@0.1.2`, with `plan`, `decide` and `brief`.
 
 ## 0.1.0 (2026-12-10)
 

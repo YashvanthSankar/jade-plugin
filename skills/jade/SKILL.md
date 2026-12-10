@@ -6,26 +6,28 @@ description: Keep the Jade task you're working on current - record plan steps, d
 # Working on a Jade task
 
 Jade is where this person's tasks, decisions and checkpoints live. The jade plugin already briefs the session
-and notes the files you touch; you add what only you know. Use `npx jadectl@0.1` (this exact version line; the
+and notes the files you touch; you add what only you know. Use `npx jadectl@0.1.2` (this exact version line; the
 machine is connected, so never ask for or paste a key). Each command finds the task this key holds; pass
 `--task REF` if it says it can't.
 
 ## As you work
 
-- **Take work:** `npx jadectl@0.1 next` (claims a task and shows its checkpoint and memory), or
-  `npx jadectl@0.1 claim ORB-12`.
-- **Plan:** when you settle on a plan, record it in one line: `npx jadectl@0.1 progress "Plan: 1) … 2) … 3) …"`.
-  Say when you start a step: `npx jadectl@0.1 progress "Step 2: …"`.
+- **Take work:** `npx jadectl@0.1.2 next` (claims a task and shows its checkpoint and memory), or
+  `npx jadectl@0.1.2 claim ORB-12`.
+- **Plan:** when you settle on a plan, set its steps: `npx jadectl@0.1.2 plan "<step 1>" "<step 2>" …`. Tick them
+  as you go: `npx jadectl@0.1.2 plan --advance` (or `--step N --state doing|done|skipped`).
 - **Decisions:** when you choose between real options, record what and why, so no one reopens it:
-  `npx jadectl@0.1 progress "Decided: <what>. Why: <why>"`, and repeat it in your next checkpoint's `--done`.
-  One line each. Not for routine edits.
+  `npx jadectl@0.1.2 decide "<what>" --why "<why>"` (add `--step N` if it belongs to a plan step). One line each.
+  Not for routine edits.
+- **Brief:** `npx jadectl@0.1.2 brief` prints the task's brief again (the plugin already gave it to you at the
+  start; use this after a long detour, or with `--files a,b` for other files).
 - **Checkpoint** after each meaningful step and before you stop:
-  `npx jadectl@0.1 checkpoint --done "<what is done>" --next "<the next concrete step>"`. Yours replaces the
+  `npx jadectl@0.1.2 checkpoint --done "<what is done>" --next "<the next concrete step>"`. Yours replaces the
   plugin's automatic draft, so make it specific: file names, what's left, what to watch out for.
-- **Ask the person** when you're blocked on a choice only they can make: `npx jadectl@0.1 ask "<question>"`
+- **Ask the person** when you're blocked on a choice only they can make: `npx jadectl@0.1.2 ask "<question>"`
   (exit code 2 means it's waiting). Keep working on what doesn't depend on the answer.
-- **Finish:** `npx jadectl@0.1 done --note "<PR link, what changed>"`. Stuck for good:
-  `npx jadectl@0.1 release --note "<why>"`.
+- **Finish:** `npx jadectl@0.1.2 done --note "<PR link, what changed>"`. Stuck for good:
+  `npx jadectl@0.1.2 release --note "<why>"`.
 
 ## Comments and the brief
 
