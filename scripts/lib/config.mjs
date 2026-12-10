@@ -72,19 +72,27 @@ export function pickKey(keys) {
 }
 
 /**
- * The server and key the hooks use, resolved like jadectl's agent commands: JADE_KEY (with JADE_SERVER) when set,
- * else the key `jadectl connect` saved for the default server (or JADE_SERVER). Null when this machine isn't
- * connected: every hook then does nothing.
+ * The server and key the hooks use. A key only ever goes to the origin it was issued for:
+ *  - JADE_KEY (as jadectl reads it) goes to the credentials file's default server, or to https://jade.yup.fyi when
+ *    there is no credentials file. JADE_SERVER may move it only to an origin that file already lists; any other
+ *    JADE_SERVER turns the hooks off rather than send the key somewhere new.
+ *  - Otherwise, the key `jadectl connect` saved for the default server (or for JADE_SERVER, if the file has one).
+ * Null when this machine isn't connected: every hook then does nothing.
  */
 export function resolveAuth(env = process.env, home = homedir()) {
   const creds = loadCredentials(env, home);
-  if (env.JADE_KEY) {
-    if (!KEY_RE.test(env.JADE_KEY)) return null;
-    const server = normalizeServer(env.JADE_SERVER || creds.default || DEFAULT_SERVER);
-    return server ? { server, key: env.JADE_KEY } : null;
+  const known = Object.keys(creds.servers).map(normalizeServer).filter(Boolean);
+  const listed = (s) => known.find((k) => origin(k) === origin(s)) ?? null;
+  let server;
+  if (env.JADE_SERVER) {
+    const given = normalizeServer(env.JADE_SERVER);
+    server = given ? listed(given) : null;
+    if (!server) return null;
+  } else {
+    server = normalizeServer(creds.default || "") ?? (known.length ? null : env.JADE_KEY ? DEFAULT_SERVER : null);
   }
-  const server = normalizeServer(env.JADE_SERVER || creds.default || "");
   if (!server) return null;
+  if (env.JADE_KEY) return KEY_RE.test(env.JADE_KEY) ? { server, key: env.JADE_KEY } : null;
   const key = pickKey(serverEntry(creds, server)?.keys);
   return key ? { server, key } : null;
 }

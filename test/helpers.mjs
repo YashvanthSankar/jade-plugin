@@ -55,7 +55,8 @@ export function world({ server, creds = true, extraEnv = {} } = {}) {
     const body = typeof creds === "object" ? creds : { version: 1, default: server, servers: { [server]: { workspace: "Acme", keys: { "claude-code": { key: KEY, name: "Claude Code on test" } } } } };
     writeFileSync(join(config, "jadectl", "credentials.json"), JSON.stringify(body));
   }
-  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: config, CLAUDE_PLUGIN_DATA: data, ...extraEnv };
+  // A generous deadline by default, so a busy CI machine still gets live briefs; timing tests use the real one.
+  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: config, CLAUDE_PLUGIN_DATA: data, JADE_PLUGIN_DEADLINE_MS: "3000", ...extraEnv };
   for (const k of ["JADE_KEY", "JADE_SERVER", "JADE_PLUGIN_DISABLE", "JADE_BRIEF_BUDGET", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_MCP_SERVER_URL"]) if (!(k in extraEnv)) delete env[k];
   return { home, config, data, env };
 }
@@ -116,7 +117,7 @@ export async function until(pred, ms = 10_000, what = "condition") {
 export function holdingRoutes({ brief, runRepo = "orbit-app", extra = {} } = {}) {
   return {
     "GET /api/v1/agents/me/tasks": () => ({ body: { tasks: [{ ref: "ORB-12", title: "Move sign-in to passkeys", status: "in_progress", projectId: "p1" }] } }),
-    "GET /api/v1/tasks/ORB-12/runs": () => ({ body: { runs: [{ id: "r1", repo: runRepo, branch: "feat/orb-12-passkeys", endedAt: null }] } }),
+    "GET /api/v1/tasks/ORB-12/runs": () => ({ body: { runs: [{ id: "r1", repo: runRepo, branch: runRepo ? "feat/orb-12-passkeys" : null, endedAt: null }] } }),
     "GET /api/v1/projects": () => ({ body: { projects: [{ id: "p1", key: "ORB", name: "Orbit" }] } }),
     "GET /api/v1/brief": () => ({ body: brief ?? { task: "ORB-12", budget: 1500, tokens: 120, text: "Done: registration endpoint.\nNext: verify assertions.", items: [{}, {}], leftOut: [], deliveryId: "d1" } }),
     "POST /api/v1/tasks/ORB-12/progress": () => ({ body: { run: { id: "r1" } } }),
@@ -124,5 +125,8 @@ export function holdingRoutes({ brief, runRepo = "orbit-app", extra = {} } = {})
     ...extra,
   };
 }
+
+/** The env with the plugin's real SessionStart deadline. */
+export const realDeadline = (env) => ({ ...env, JADE_PLUGIN_DEADLINE_MS: "" });
 
 export const context = (stdout) => (stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : "");

@@ -3,7 +3,7 @@
     "jade": {
       "type": "http",
       "url": "${JADE_SERVER:-https://jade.yup.fyi}/mcp",
-      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/mcp-headers.mjs\""
+      "headersHelper": "node scripts/mcp-headers.mjs"
     }
   }
 }

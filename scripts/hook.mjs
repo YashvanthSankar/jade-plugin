@@ -15,12 +15,15 @@ import { ApiError, call } from "./lib/api.mjs";
 import { budgetFromEnv, fetchBrief, formatContext } from "./lib/brief.mjs";
 import { checkpointDraft, clip, manualCheckpointIn, progressText, redactSecrets, statsSignature } from "./lib/capture.mjs";
 import { dataDir, disabled, resolveAuth } from "./lib/config.mjs";
-import { changedFiles, diffStats, repoInfo, repoRelative } from "./lib/git.mjs";
+import { changedFiles, diffStats, repoInfo, repoRelative, secretishPath } from "./lib/git.mjs";
 import { Store, hash } from "./lib/state.mjs";
 import { findTask } from "./lib/task.mjs";
 
 const env = process.env;
-const DEADLINE_MS = Number(env.JADE_PLUGIN_DEADLINE_MS) > 0 ? Number(env.JADE_PLUGIN_DEADLINE_MS) : 750;
+/** SessionStart's answer is due this long after the process started (Node's own startup included). */
+const DEADLINE_MS = Number(env.JADE_PLUGIN_DEADLINE_MS) > 0 ? Number(env.JADE_PLUGIN_DEADLINE_MS) : 650;
+/** Hard stops per event, whatever is still running (fail open). SessionEnd has 1.5 s in all. */
+const HARD_STOP_MS = { "session-start": 2500, stop: 2500, "pre-compact": 4000, "session-end": 1200 };
 const CACHE_MAX_AGE_MS = 24 * 3600_000;
 const PROGRESS_EVERY_MS = 2 * 60_000;
 const CHECKPOINT_EVERY_MS = 5 * 60_000;
@@ -28,7 +31,7 @@ const TASK_RECHECK_MS = 2 * 60_000;
 const CLIENT = "Claude Code";
 
 /** Reads the hook's JSON input; {} when there is none (run by hand) or it isn't JSON. */
-function readStdin(ms = 1000) {
+function readStdin(ms = 400) {
   return new Promise((resolve) => {
     if (process.stdin.isTTY) return resolve({});
     let buf = "";
@@ -77,7 +80,7 @@ async function liveBrief(auth, cwd, timeoutMs, infoP = repoInfo(cwd)) {
 }
 
 async function sessionStart(input, store, auth) {
-  const started = Date.now();
+  const started = Date.now() - Math.round(process.uptime() * 1000);
   if (input.source === "resume" || input.source === "fork") return null; // the brief is already in that transcript
   const cwd = cwdOf(input);
   const sid = input.session_id;
@@ -130,12 +133,22 @@ async function sessionContext(store, auth, sid, cwd, { resolveTask = true } = {}
   let task = st.task;
   const stale = !task && Date.now() - Number(st.taskCheckedAt ?? 0) > TASK_RECHECK_MS;
   if (resolveTask && stale) {
-    try {
-      task = await findTask(auth, info);
-      st = store.updateSession(sid, { task: task ?? null, taskCheckedAt: Date.now() });
-    } catch {
-      task = null;
-    }
+    // One lookup at a time per session; the others go on without a task. "No task" is then cached for 2 minutes.
+    const release = store.lock(sid, "lookup", 0);
+    if (release) {
+      try {
+        const again = store.loadSession(sid);
+        if (again.task || Date.now() - Number(again.taskCheckedAt ?? 0) <= TASK_RECHECK_MS) {
+          st = again;
+          task = again.task;
+        } else {
+          task = await findTask(auth, info).catch(() => null);
+          st = store.updateSession(sid, { task: task ?? null, taskCheckedAt: Date.now() });
+        }
+      } finally {
+        release();
+      }
+    } else task = null;
   }
   return { st, info, task: task || null };
 }
@@ -203,7 +216,7 @@ const real = (p) => {
 
 /** The file relative to the repo; also through symlinks (macOS /var → /private/var, a linked home folder). */
 function relativeToRepo(file, root) {
-  if (typeof file !== "string" || !file) return null;
+  if (typeof file !== "string" || !file || secretishPath(file)) return null;
   return repoRelative(file, root) ?? repoRelative(real(file), real(root));
 }
 
@@ -270,7 +283,9 @@ async function preCompact(input, store) {
   const st = store.loadSession(sid);
   const root = st.root || cwdOf(input);
   // A local copy of where things stand, in case the summary loses it. Never sent as is.
-  store.snapshot(sid, { at: new Date().toISOString(), trigger: input.trigger ?? null, task: st.task ?? null, root, touched: store.touched(sid), files: await diffStats(root), lastMessage: st.lastMessage ?? "" });
+  // git gets 2 s at most (a huge repo or a slow base-branch lookup must not hold compaction up).
+  const files = await Promise.race([diffStats(root), new Promise((r) => setTimeout(() => r(null), 2000))]);
+  store.snapshot(sid, { at: new Date().toISOString(), trigger: input.trigger ?? null, task: st.task ?? null, root, touched: store.touched(sid), files, lastMessage: st.lastMessage ?? "" });
   if (!idle(store, sid)) spawnWorker(store, { kind: "precompact", sid, cwd: cwdOf(input) });
 }
 
@@ -331,6 +346,7 @@ async function main() {
     setTimeout(() => process.exit(0), 30_000).unref();
     return worker(process.argv[3], store, auth);
   }
+  if (HARD_STOP_MS[event]) setTimeout(() => process.exit(0), HARD_STOP_MS[event]).unref();
   const input = await readStdin();
   switch (event) {
     case "session-start": {

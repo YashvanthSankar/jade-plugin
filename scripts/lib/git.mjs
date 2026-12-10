@@ -5,10 +5,16 @@ import { basename } from "node:path";
  * Runs git read-only (`--no-optional-locks`, so it never takes the index lock while the agent works) and returns its
  * trimmed stdout, or null on any failure or after `timeoutMs`.
  */
+/** Config that keeps a read-only git call from running anything the repo configures (fsmonitor, hooks, pagers). */
+const SAFE = ["--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.pager=cat", "-c", "diff.external="];
+const GIT_ENV = { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat" };
+/** For `git diff`: no external diff drivers, no textconv filters (both run programs the repo names). */
+const DIFF_SAFE = ["--no-ext-diff", "--no-textconv"];
+
 export function git(cwd, args, timeoutMs = 1500) {
   return new Promise((resolve) => {
     try {
-      execFile("git", ["--no-optional-locks", "-c", "core.quotepath=off", ...args], { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      execFile("git", [...SAFE, ...args], { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...GIT_ENV } }, (err, stdout) => {
         resolve(err ? null : String(stdout ?? "").replace(/\s+$/, ""));
       });
     } catch {
@@ -55,8 +61,8 @@ const lines = (s) => (s ? s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) 
  */
 export async function changedFiles(cwd, cap = 40) {
   const fp = await forkPoint(cwd);
-  const [diff, untracked] = await Promise.all([fp ? git(cwd, ["diff", "--name-only", fp]) : Promise.resolve(null), git(cwd, ["ls-files", "--others", "--exclude-standard"])]);
-  return [...new Set([...lines(diff), ...lines(untracked)])].slice(0, cap);
+  const [diff, untracked] = await Promise.all([fp ? git(cwd, ["diff", ...DIFF_SAFE, "--name-only", fp]) : Promise.resolve(null), git(cwd, ["ls-files", "--others", "--exclude-standard"])]);
+  return [...new Set([...lines(diff), ...lines(untracked)])].filter((p) => !secretishPath(p)).slice(0, cap);
 }
 
 /**
@@ -65,7 +71,7 @@ export async function changedFiles(cwd, cap = 40) {
  */
 export async function diffStats(cwd, cap = 50) {
   const fp = await forkPoint(cwd);
-  const [num, untracked] = await Promise.all([fp ? git(cwd, ["diff", "--numstat", fp]) : Promise.resolve(null), git(cwd, ["ls-files", "--others", "--exclude-standard"])]);
+  const [num, untracked] = await Promise.all([fp ? git(cwd, ["diff", ...DIFF_SAFE, "--numstat", fp]) : Promise.resolve(null), git(cwd, ["ls-files", "--others", "--exclude-standard"])]);
   const out = [];
   for (const l of lines(num)) {
     const m = /^(\d+|-)\s+(\d+|-)\s+(.+)$/.exec(l);
@@ -73,7 +79,23 @@ export async function diffStats(cwd, cap = 50) {
   }
   const seen = new Set(out.map((f) => f.path));
   for (const p of lines(untracked)) if (!seen.has(p)) out.push({ path: p, added: 0, removed: 0, added_file: true });
-  return out.slice(0, cap);
+  return out.filter((f) => !secretishPath(f.path)).slice(0, cap);
+}
+
+/**
+ * File names that suggest secrets (`.env*`, `*secret*`, keys and certificates, SSH keys, credentials files). Their
+ * names are never sent, even as paths, and never counted as touched.
+ */
+export function secretishPath(p) {
+  const name = String(p ?? "").replace(/\\/g, "/").split("/").pop().toLowerCase();
+  return (
+    /^\.env(\.|$)/.test(name) ||
+    name.endsWith(".env") ||
+    /secret/.test(name) ||
+    /\.(pem|key|p12|pfx|jks|keystore|asc|gpg|ovpn|kdbx)$/.test(name) ||
+    /^id_(rsa|dsa|ecdsa|ed25519)/.test(name) ||
+    /^(credentials|\.netrc|\.npmrc|\.pypirc|\.htpasswd)(\.|$)/.test(name)
+  );
 }
 
 /** True on Windows-style paths (`C:\…`, `C:/…`, `\\server\share`). */

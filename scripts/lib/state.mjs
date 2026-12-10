@@ -7,6 +7,8 @@ import { join } from "node:path";
  * state (task, files touched, throttles), compaction snapshots, background jobs and a small log. Owner-only. The
  * agent key is never written here (only a hash, to notice a new key).
  */
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 export const hash = (s) => createHash("sha256").update(String(s)).digest("hex");
 
 export class Store {
@@ -78,12 +80,41 @@ export class Store {
     return this.readJson(this.sessionFile(sessionId)) ?? {};
   }
 
-  /** Merges `patch` into the session's state (last writer wins per field; good enough for these few fields). */
-  updateSession(sessionId, patch) {
+  /**
+   * An exclusive lock shared by every process of a session (a `wx`-created file). Waits up to `waitMs`; a lock older
+   * than 30 s belongs to a process that died and is taken over. Returns a release function, or null.
+   */
+  lock(sessionId, name, waitMs = 0) {
     this.ensure("sessions");
-    const next = { ...this.loadSession(sessionId), ...patch };
-    this.writeJson(this.sessionFile(sessionId), next);
-    return next;
+    const p = this.sessionFile(sessionId, `${name}.lock`);
+    const until = Date.now() + waitMs;
+    for (let tries = 0; tries < 1000; tries++) {
+      try {
+        closeSync(openSync(p, "wx", 0o600));
+        return () => rmSync(p, { force: true });
+      } catch {
+        try {
+          if (Date.now() - statSync(p).mtimeMs > 30_000) rmSync(p, { force: true });
+        } catch {
+          // released meanwhile: try again
+        }
+      }
+      if (tries > 0 && Date.now() >= until) return null;
+      if (Date.now() < until) sleepSync(10);
+    }
+    return null;
+  }
+
+  /** Merges `patch` into the session's state: read, merge and atomic write under the session's state lock. */
+  updateSession(sessionId, patch) {
+    const release = this.lock(sessionId, "state", 500);
+    try {
+      const next = { ...this.loadSession(sessionId), ...patch };
+      this.writeJson(this.sessionFile(sessionId), next);
+      return next;
+    } finally {
+      release?.();
+    }
   }
 
   /** Files touched, appended one per line (several PostToolUse hooks can run at once; appends don't clash). */
@@ -117,44 +148,27 @@ export class Store {
 
   /**
    * A throttle shared by every process of a session: true (and the window starts now) when `name` last fired more
-   * than `everyMs` ago. Uses a marker file's mtime plus an exclusive lock, so two hooks racing post once.
+   * than `everyMs` ago. The window is checked again after the lock is taken, so two racing hooks post once.
    */
   claimWindow(sessionId, name, everyMs, now = Date.now()) {
-    this.ensure("sessions");
     const marker = this.sessionFile(sessionId, `${name}.at`);
-    let last = 0;
-    try {
-      last = statSync(marker).mtimeMs;
-    } catch {
-      last = 0;
-    }
-    if (now - last < everyMs) return false;
-    const lock = this.sessionFile(sessionId, `${name}.lock`);
-    let fd;
-    try {
-      fd = openSync(lock, "wx", 0o600);
-    } catch {
-      // Someone holds it. A lock older than a minute is from a process that died: take it over.
+    const last = () => {
       try {
-        if (now - statSync(lock).mtimeMs < 60_000) return false;
-        rmSync(lock, { force: true });
-        fd = openSync(lock, "wx", 0o600);
+        return statSync(marker).mtimeMs;
       } catch {
-        return false;
+        return 0;
       }
-    }
+    };
+    if (now - last() < everyMs) return false;
+    const release = this.lock(sessionId, name, 200);
+    if (!release) return false;
     try {
-      try {
-        utimesSync(marker, now / 1000, now / 1000);
-      } catch {
-        closeSync(openSync(marker, "w", 0o600));
-        utimesSync(marker, now / 1000, now / 1000);
-      }
+      if (now - last() < everyMs) return false;
+      this.stamp(sessionId, name, now);
+      return true;
     } finally {
-      closeSync(fd);
-      rmSync(lock, { force: true });
+      release();
     }
-    return true;
   }
 
   /** Marks `name` as just fired without checking (a manual checkpoint resets the auto one's window). */

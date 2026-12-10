@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { CONTEXT_CAP } from "../scripts/lib/brief.mjs";
-import { KEY, context, fakeJade, holdingRoutes, hook, repo, until, world } from "./helpers.mjs";
+import { KEY, context, fakeJade, holdingRoutes, hook, realDeadline, repo, until, world } from "./helpers.mjs";
 
 const servers = [];
 const jade = async (routes) => {
@@ -90,10 +90,10 @@ describe("SessionStart", () => {
     const url = s.url;
     await s.close();
     const w = world({ server: url });
-    const r = await hook("session-start", start(repo(w.home)), w.env);
+    const r = await hook("session-start", start(repo(w.home)), realDeadline(w.env));
     assert.equal(r.code, 0);
     assert.equal(r.stdout, "");
-    assert.ok(r.ms < 3000, `took ${r.ms} ms`);
+    assert.ok(r.ms < 1000, `took ${r.ms} ms`);
   });
 
   it("slow server: answers within the deadline from the cache, then refreshes it in the background", async () => {
@@ -109,9 +109,9 @@ describe("SessionStart", () => {
     const dir = repo(w.home);
     assert.match(context((await hook("session-start", start(dir), w.env)).stdout), /Brief number 1\./);
     slow = true;
-    const r = await hook("session-start", start(dir, { session_id: "s-2" }), w.env);
+    const r = await hook("session-start", start(dir, { session_id: "s-2" }), realDeadline(w.env));
     assert.equal(r.code, 0);
-    assert.ok(r.ms < 2400, `took ${r.ms} ms; the server needed 2500`);
+    assert.ok(r.ms < 1000, `took ${r.ms} ms; the server needed 2500`);
     assert.match(context(r.stdout), /Brief number 1\./);
     assert.match(context(r.stdout), /cached=/);
     // The background refresh lands for the next session.
@@ -151,6 +151,54 @@ describe("SessionStart", () => {
     const r = await hook("session-start", start(repo(w.home, { name: "orbit-app", branch: "feat/unrelated" })), w.env);
     assert.equal(r.stdout, "");
     assert.ok(!s.calls.some((c) => c.path === "/api/v1/brief"));
+  });
+
+  it("one open task and an unrelated repo: nothing is sent (no brief, no progress, no checkpoint)", async () => {
+    const s = await jade(holdingRoutes({ runRepo: null }));
+    const w = world({ server: s.url });
+    const dir = repo(w.home, { name: "scratch", branch: "feat/unrelated" });
+    const r = await hook("session-start", start(dir), w.env);
+    assert.equal(r.stdout, "");
+    await hook("post-tool-use", { session_id: "s-1", cwd: dir, tool_name: "Edit", tool_input: { file_path: join(dir, "src", "auth.ts") } }, w.env);
+    await hook("stop", { session_id: "s-1", cwd: dir, last_assistant_message: "Done." }, w.env);
+    await hook("session-end", { session_id: "s-1", cwd: dir, reason: "other" }, w.env);
+    await new Promise((r2) => setTimeout(r2, 1500));
+    assert.ok(!s.calls.some((c) => c.path === "/api/v1/brief"), "no brief request");
+    assert.ok(s.calls.every((c) => c.method === "GET"), "no writes");
+  });
+
+  it("secret-like file names never leave the machine", async () => {
+    const s = await jade(holdingRoutes());
+    const w = world({ server: s.url });
+    const dir = repo(w.home);
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(dir, ".env.local"), "X=1\n");
+    writeFileSync(join(dir, "src", "client_secret.json"), "{}\n");
+    await hook("session-start", start(dir), w.env);
+    const b = s.calls.find((c) => c.path === "/api/v1/brief");
+    assert.deepEqual(b.query.files.split(",").sort(), ["README.md", "src/auth.ts", "src/new.ts"]);
+  });
+
+  it("a response over 256 KB is refused (nothing printed, nothing cached)", async () => {
+    const s = await jade(holdingRoutes({ brief: { task: "ORB-12", text: "x".repeat(300 * 1024) } }));
+    const w = world({ server: s.url });
+    const r = await hook("session-start", start(repo(w.home)), w.env);
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, "");
+  });
+
+  it("answers in under a second, live or not", async () => {
+    const s = await jade(holdingRoutes());
+    const w = world({ server: s.url });
+    const dir = repo(w.home);
+    const live = await hook("session-start", start(dir), realDeadline(w.env));
+    assert.ok(live.ms < 1000, `live: ${live.ms} ms`);
+    const dead = await fakeJade({ "GET /api/v1/agents/me/tasks": () => ({ delay: 5000, body: { tasks: [] } }) });
+    servers.push(dead);
+    const w2 = world({ server: dead.url });
+    const slow = await hook("session-start", start(repo(w2.home)), realDeadline(w2.env));
+    assert.equal(slow.stdout, "");
+    assert.ok(slow.ms < 1000, `slow server: ${slow.ms} ms`);
   });
 
   it("a revoked key (401) prints nothing and drops the cached brief", async () => {

@@ -1,7 +1,7 @@
 {
   "name": "jade",
   "displayName": "Jade",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Your agents never start from zero. Briefs each Claude Code session from its Jade task (checkpoint, decisions, rules for the files you're touching) and keeps the task's progress and checkpoints current while you work. No change in how you work.",
   "author": {
     "name": "Yashvanth S",

@@ -6,22 +6,34 @@ import { hash } from "./state.mjs";
  */
 const SECRET_PATTERNS = [
   /\b(jade|stw)_live_[A-Za-z0-9_-]+/g,
-  /\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g,
-  /\bxox[abposr]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bAIza[0-9A-Za-z_-]{30,}/g,
-  /\b(?:rk|pk|sk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+  /\bsk-(?:ant-|proj-|live-|test-|or-)?[A-Za-z0-9_-]{10,}/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{10,}/g,
+  /\bxox[abposr]-[A-Za-z0-9-]{8,}/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{12,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}/g,
+  /\b(?:rk|pk|sk)_(?:live|test)_[A-Za-z0-9]{8,}/g,
+  /\brzp_(?:live|test)_[A-Za-z0-9]{6,}/g,
+  /\bre_[A-Za-z0-9_]{12,}/g,
+  /\bwhsec_[A-Za-z0-9+/=_-]{8,}/g,
+  /\bnpm_[A-Za-z0-9]{16,}/g,
+  /\bglpat-[A-Za-z0-9_-]{16,}/g,
+  /\beyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*){0,2}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@/gi,
 ];
-const ASSIGNMENT = /\b([A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|auth|credential|private[_-]?key)[A-Za-z0-9_]*)(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi;
+/** `Bearer <token>`, `Basic <creds>`. */
+const AUTH_HEADER = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
+/** `API_KEY=…`, `stripeSecret: "…"`, `export DB_PASSWORD=…`, `JWT_PEPPER=…` (any case). */
+const ASSIGNMENT = /\b([A-Za-z0-9_.-]*(?:key|secret|token|pepper|salt|passw(?:or)?d|passphrase|pwd|credential|authorization|cookie)[A-Za-z0-9_.-]*)(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|[^\s,;]+)/gi;
+/** "the password is hunter2", "token was abc", "secret: x". */
+const SPOKEN = /\b(password|passphrase|passcode|pin|secret|token|api[ _-]?key|private key|access key|key)(\s+(?:is|was|=|:)\s+|\s*:\s*)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi;
 
 export function redactSecrets(s) {
   let out = String(s ?? "");
   for (const re of SECRET_PATTERNS) out = out.replace(re, "[redacted]");
-  return out.replace(ASSIGNMENT, (_m, k, sep) => `${k}${sep}[redacted]`);
+  out = out.replace(AUTH_HEADER, (_m, k) => `${k} [redacted]`);
+  out = out.replace(ASSIGNMENT, (_m, k, sep) => `${k}${sep}[redacted]`);
+  return out.replace(SPOKEN, (m, k, sep, v) => (v === "[redacted]" ? m : `${k}${sep}[redacted]`));
 }
 
 const NEXT_HEAD = /^\s*(?:#{1,6}\s*)?(?:[*_]{1,2})?(next(?:\s+steps?)?|what'?s\s+next|remaining|still\s+to\s+do|to\s*do|follow[- ]ups?)(?:[*_]{1,2})?\s*(?::|-|–|—)?\s*(?:[*_]{1,2})?\s*(.*)$/i;
@@ -81,7 +93,9 @@ export const NO_NEXT = "Not stated in the session. Pick up from Done and the fil
 export function checkpointDraft(message, stats) {
   const { done, next } = splitMessage(redactSecrets(message ?? ""));
   const files = stats.slice(0, 50).map((f) => clip(f.added_file ? `${f.path} (new)` : `${f.path} +${f.added} -${f.removed}`, 300));
-  const doneText = clip(done.replace(/\n+/g, " "), 1200) || (files.length ? `Changed ${files.length} file${files.length === 1 ? "" : "s"} (no summary in the session).` : "");
+  // Only the first paragraph, at most 300 characters: the summary, not the whole message.
+  const firstPara = done.split(/\n\s*\n/).map((p) => p.trim()).find(Boolean) ?? "";
+  const doneText = clip(firstPara.replace(/\n+/g, " "), 300) || (files.length ? `Changed ${files.length} file${files.length === 1 ? "" : "s"} (no summary in the session).` : "");
   return { done: doneText, next: clip(next, 600) || NO_NEXT, files };
 }
 

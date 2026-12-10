@@ -17,8 +17,9 @@ export function refInBranch(ref, branch) {
  *  - strong: the branch names the task, or the task's open run was claimed from this repo;
  *  - medium: the task's project key or name matches the repo or folder name;
  *  - excluded: the run was claimed from a different repo (and the branch doesn't name it);
- *  - otherwise, the key's only task is picked (as `jadectl progress` does).
- * Returns the ref, or null when there is none or it's ambiguous (then nothing is sent or shown).
+ *  - anything else is never picked, even when it is the key's only task: a session in an unrelated repo must not
+ *    request a brief for it (with this repo's file names) or write progress and checkpoints to it.
+ * Returns the ref, or null when there is no real match or it's ambiguous (then nothing is sent or shown).
  * @param {{ ref: string, projectId?: string }[]} tasks in-progress tasks held by the key
  * @param {Record<string, { repo?: string | null } | null>} runs open run per ref
  * @param {{ id: string, key: string, name: string }[]} projects
@@ -26,9 +27,16 @@ export function refInBranch(ref, branch) {
  */
 export function pickTask(tasks, runs, projects, info) {
   const names = new Set([info?.repo, info?.folder].map(norm).filter((n) => n.length >= 2));
+  const tokens = new Set([info?.repo, info?.folder].flatMap((n) => String(n ?? "").toLowerCase().split(/[^a-z0-9]+/)).filter((n) => n.length >= 2));
+  // The project is "in the repo name": its key or name is the whole name or one of its words (orb-app → ORB), or
+  // its name (4+ characters) is part of it (orbit-app → Orbit).
+  const projectMatches = (p) => {
+    const k = norm(p.key);
+    const n = norm(p.name);
+    return names.has(k) || tokens.has(k) || names.has(n) || tokens.has(n) || (n.length >= 4 && [...names].some((x) => x.includes(n)));
+  };
   const strong = [];
   const medium = [];
-  const weak = [];
   for (const t of tasks) {
     if (!validRef(t.ref)) continue;
     const run = runs[t.ref] ?? null;
@@ -40,12 +48,10 @@ export function pickTask(tasks, runs, projects, info) {
     }
     if (runRepo) continue; // claimed from another repo
     const p = projects.find((x) => x.id === t.projectId) ?? { key: t.ref.split("-")[0], name: "" };
-    if (names.has(norm(p.key)) || names.has(norm(p.name))) medium.push(t.ref);
-    else weak.push(t.ref);
+    if (projectMatches(p)) medium.push(t.ref);
   }
   if (strong.length) return strong.length === 1 ? strong[0] : null;
-  if (medium.length) return medium.length === 1 ? medium[0] : null;
-  return tasks.length === 1 && weak.length === 1 ? weak[0] : null;
+  return medium.length === 1 ? medium[0] : null;
 }
 
 /**

@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { CONTEXT_CAP, budgetFromEnv, clean, formatContext } from "../scripts/lib/brief.mjs";
 import { NO_NEXT, checkpointDraft, manualCheckpointIn, progressText, redactSecrets, splitMessage } from "../scripts/lib/capture.mjs";
 import { normalizeServer, resolveAuth } from "../scripts/lib/config.mjs";
-import { repoNameFromRemote, repoRelative } from "../scripts/lib/git.mjs";
+import { repoNameFromRemote, repoRelative, secretishPath } from "../scripts/lib/git.mjs";
 import { Store } from "../scripts/lib/state.mjs";
 import { pickTask, refInBranch } from "../scripts/lib/task.mjs";
 import { VERSION } from "../scripts/lib/version.mjs";
@@ -70,6 +70,11 @@ describe("paths", () => {
     assert.equal(repoRelative("\\\\server\\share\\orbit\\a.ts", "//server/share/orbit"), "a.ts");
   });
 
+  it("secret-like file names are never sent", () => {
+    for (const p of [".env", ".env.local", "apps/api/.env.production", "config/secrets.json", "deploy/client_secret.json", "certs/server.pem", "tls/site.key", "keys/id_rsa", "id_ed25519.pub", "prod.env", ".npmrc", "C:\\repo\\.env"]) assert.equal(secretishPath(p), true, p);
+    for (const p of ["src/env.ts", "src/keyboard.ts", "docs/keys.md", "README.md", "src/environment.ts"]) assert.equal(secretishPath(p), false, p);
+  });
+
   it("repo names from remotes", () => {
     assert.equal(repoNameFromRemote("git@github.com:acme/orbit-app.git"), "orbit-app");
     assert.equal(repoNameFromRemote("https://github.com/acme/orbit-app"), "orbit-app");
@@ -96,10 +101,16 @@ describe("which task belongs to this session", () => {
     assert.equal(pickTask([t("ORB-12"), t("LUM-3", "p2")], {}, P, { repo: "lumen", folder: "lumen" }), "LUM-3");
   });
 
-  it("a single task with nothing against it is picked; several unknown ones are not", () => {
-    assert.equal(pickTask([t("ORB-12")], {}, P, { repo: "scratch" }), "ORB-12");
+  it("never picks a task without a real match, even the key's only one", () => {
+    assert.equal(pickTask([t("ORB-12")], {}, P, { repo: "scratch", folder: "scratch" }), null);
     assert.equal(pickTask([t("ORB-12"), t("ORB-13")], {}, P, { repo: "scratch" }), null);
-    assert.equal(pickTask([t("ORB-12"), t("ORB-13")], {}, P, { repo: "orbit" }), null);
+    assert.equal(pickTask([t("ORB-12"), t("ORB-13")], {}, P, { repo: "orbit" }), null, "two matches: ambiguous");
+  });
+
+  it("the project's key as a word of the repo name, or its name inside it", () => {
+    assert.equal(pickTask([t("ORB-12")], {}, P, { repo: "orb-api" }), "ORB-12");
+    assert.equal(pickTask([t("ORB-12")], {}, P, { repo: "orbit-app" }), "ORB-12");
+    assert.equal(pickTask([t("ORB-12")], {}, P, { repo: "corbel" }), null);
   });
 });
 
@@ -112,12 +123,93 @@ describe("what is captured", () => {
 
   it("drafts a checkpoint within the API's limits; no next stated → says so", () => {
     const d = checkpointDraft("x".repeat(5000), [{ path: "a.ts", added: 1, removed: 2 }, { path: "b.ts", added: 0, removed: 0, added_file: true }]);
-    assert.ok(d.done.length <= 1200);
+    assert.ok(d.done.length <= 300);
     assert.equal(d.next, NO_NEXT);
     assert.deepEqual(d.files, ["a.ts +1 -2", "b.ts (new)"]);
     assert.equal(checkpointDraft("", []).done, "");
     assert.match(checkpointDraft("", [{ path: "a", added: 1, removed: 0 }]).done, /Changed 1 file/);
     assert.equal(checkpointDraft("Done.\n```\nsecret code\n```", []).done, "Done. [code]");
+  });
+
+  it("redacts every kind of secret the review listed", () => {
+    const samples = {
+      bearer: "curl -H 'Authorization: Bearer abc.def-123456789' https://x",
+      razorpay: "rzp_live_AbCdEf1234567890",
+      razorpayTest: "rzp_test_1234567890abcd",
+      resend: "re_123abc_ZYXWVUTSRQPONMLK",
+      webhook: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      npm: "npm_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345",
+      openai: "sk-proj-abcdefghij1234567890",
+      anthropic: "sk-ant-api03-abcdefghij1234567890",
+      githubClassic: `ghp_${"a".repeat(36)}`,
+      githubOauth: `gho_${"b".repeat(36)}`,
+      githubPat: `github_pat_11ABCDEFG0${"c".repeat(40)}`,
+      slack: "xoxb-1234567890-abcdefghij",
+      slackApp: "xoxa-2-abcdefghijkl",
+      slackPersonal: "xoxp-1234567890-abcdef",
+      aws: "AKIAIOSFODNN7EXAMPLE",
+      jwt: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+      jwtShort: "token eyJhbGciOiJIUzI1NiJ9",
+      apiKeyAssign: "API_KEY=s3cr3tvalue",
+      envExport: "export STRIPE_SECRET=abc123def",
+      tokenAssign: "GITHUB_TOKEN: 'ghx-something'",
+      pepper: "STEWARD_PEPPER=deadbeefcafe",
+      password: "PASSWORD=hunter2",
+      dbPassword: 'db_password = "correct horse"',
+      spoken: "the password is hunter2",
+      spokenToken: "My token was q1w2e3r4",
+      url: "postgres://admin:s3cret@db.internal:5432/app",
+      pem: "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+      jade: KEY,
+    };
+    const leaks = {
+      bearer: "abc.def-123456789",
+      razorpay: "AbCdEf1234567890",
+      razorpayTest: "1234567890abcd",
+      resend: "ZYXWVUTSRQPONMLK",
+      webhook: "MfKQ9r8GKYqrTwjUPD8",
+      npm: "aBcDeFgHiJkLmNoPqRsT",
+      openai: "abcdefghij1234567890",
+      anthropic: "abcdefghij1234567890",
+      githubClassic: "aaaaaaaaaa",
+      githubOauth: "bbbbbbbbbb",
+      githubPat: "cccccccccc",
+      slack: "abcdefghij",
+      slackApp: "abcdefghijkl",
+      slackPersonal: "1234567890-abcdef",
+      aws: "IOSFODNN7EXAMPLE",
+      jwt: "eyJzdWIiOiIxMjM0In0",
+      jwtShort: "eyJhbGciOiJIUzI1NiJ9",
+      apiKeyAssign: "s3cr3tvalue",
+      envExport: "abc123def",
+      tokenAssign: "ghx-something",
+      pepper: "deadbeefcafe",
+      password: "hunter2",
+      dbPassword: "correct horse",
+      spoken: "hunter2",
+      spokenToken: "q1w2e3r4",
+      url: "s3cret",
+      pem: "MIIEowIBAAKCAQEA",
+      jade: KEY.slice(10),
+    };
+    for (const [name, sample] of Object.entries(samples)) {
+      const out = redactSecrets(`before ${sample} after`);
+      assert.ok(!out.includes(leaks[name]), `${name}: ${out}`);
+      assert.match(out, /\[redacted\]/, name);
+      assert.match(out, /^before /, name);
+    }
+    // And through the whole checkpoint draft.
+    const d = checkpointDraft(`Set ${samples.resend} and ${samples.bearer} in the env.\n\nNext: rotate ${samples.webhook}`, []);
+    for (const leak of [leaks.resend, leaks.bearer, leaks.webhook]) assert.ok(!JSON.stringify(d).includes(leak), leak);
+  });
+
+  it("keeps ordinary words", () => {
+    assert.equal(redactSecrets("Refactored the auth module; the author is Sam."), "Refactored the auth module; the author is Sam.");
+  });
+
+  it("done is the first paragraph, at most 300 characters", () => {
+    assert.equal(checkpointDraft("Built the endpoint.\n\nLong details that stay here.", []).done, "Built the endpoint.");
+    assert.ok(checkpointDraft("word ".repeat(200), []).done.length <= 300);
   });
 
   it("redacts secrets before anything is sent", () => {
@@ -147,6 +239,25 @@ describe("credentials", () => {
     assert.deepEqual(resolveAuth(w.env, w.home), { server: "https://jade.example.com", key: KEY });
   });
 
+  it("JADE_KEY goes only to the credentials' server, or to jade.yup.fyi without credentials", () => {
+    const w = world({ server: "https://jade.example.com" });
+    const K = "jade_live_x_yyyyyyyy";
+    assert.deepEqual(resolveAuth({ ...w.env, JADE_KEY: K }, w.home), { server: "https://jade.example.com", key: K });
+    assert.equal(resolveAuth({ ...w.env, JADE_KEY: K, JADE_SERVER: "https://evil.example.net" }, w.home), null);
+    assert.equal(resolveAuth({ ...w.env, JADE_KEY: K, JADE_SERVER: "https://jade.example.com.evil.net" }, w.home), null);
+    assert.deepEqual(resolveAuth({ ...w.env, JADE_KEY: K, JADE_SERVER: "https://JADE.example.com/" }, w.home), { server: "https://jade.example.com", key: K });
+    const none = world({ server: "https://jade.example.com", creds: false });
+    assert.deepEqual(resolveAuth({ ...none.env, JADE_KEY: K }, none.home), { server: "https://jade.yup.fyi", key: K });
+    assert.equal(resolveAuth({ ...none.env, JADE_KEY: K, JADE_SERVER: "http://127.0.0.1:9" }, none.home), null);
+  });
+
+  it("JADE_SERVER picks among the servers jadectl connected, never a new one", () => {
+    const creds = { version: 1, default: "https://a.example.com", servers: { "https://a.example.com": { keys: { "claude-code": { key: KEY } } }, "https://b.example.com": { keys: { "claude-code": { key: `${KEY}B` } } } } };
+    const w = world({ server: "https://a.example.com", creds });
+    assert.equal(resolveAuth({ ...w.env, JADE_SERVER: "https://b.example.com" }, w.home).key, `${KEY}B`);
+    assert.equal(resolveAuth({ ...w.env, JADE_SERVER: "https://c.example.com" }, w.home), null);
+  });
+
   it("JADE_KEY wins; malformed keys and non-local http are refused", () => {
     const w = world({ server: "https://jade.example.com" });
     assert.equal(resolveAuth({ ...w.env, JADE_KEY: "jade_live_x_yyyyyyyy" }, w.home).key, "jade_live_x_yyyyyyyy");
@@ -172,6 +283,23 @@ describe("state", () => {
     assert.equal(s.claimWindow("s", "p", 60_000), true);
     assert.equal(s.claimWindow("s", "p", 60_000), false);
     assert.equal(s.claimWindow("s", "p", 60_000, Date.now() + 61_000), true);
+  });
+
+  it("racing processes: exactly one gets the window", async () => {
+    const w = world({});
+    const { spawn } = await import("node:child_process");
+    const { pathToFileURL } = await import("node:url");
+    const mod = pathToFileURL(join(ROOT, "scripts", "lib", "state.mjs")).href;
+    const code = `import(${JSON.stringify(mod)}).then(({ Store }) => process.stdout.write(String(new Store(${JSON.stringify(w.data)}).claimWindow("race", "p", 60000))))`;
+    const runs = await Promise.all(
+      Array.from({ length: 8 }, () => new Promise((ok) => {
+        const c = spawn(process.execPath, ["-e", code]);
+        let out = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.on("close", () => ok(out));
+      })),
+    );
+    assert.equal(runs.filter((r) => r === "true").length, 1, runs.join(","));
   });
 
   it("session ids that aren't plain become hashes (no path tricks)", () => {
@@ -209,7 +337,8 @@ describe("plugin files", () => {
     const m = json(".mcp.json").mcpServers.jade;
     assert.equal(m.type, "http");
     assert.ok(!m.headers);
-    assert.match(m.headersHelper, /scripts\/mcp-headers\.mjs/);
+    // No path substitution in a shell command: Claude Code runs a plugin's helper from the plugin's root.
+    assert.equal(m.headersHelper, "node scripts/mcp-headers.mjs");
   });
 
   it("the marketplace lists this repo as the plugin", () => {

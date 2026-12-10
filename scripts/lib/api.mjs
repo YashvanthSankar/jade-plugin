@@ -9,6 +9,28 @@ export class ApiError extends Error {
   }
 }
 
+/** The largest response read (a brief is a few KB; anything near this is not one). */
+export const MAX_BODY = 256 * 1024;
+
+/** Reads a response body as text, streamed, giving up past `max` bytes. */
+async function readCapped(res, max) {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      throw new ApiError(0, "too_large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
+}
+
 /**
  * One JSON call to `<server>/api/v1<path>` with the agent key as Bearer. Times out (default 4 s), never follows a
  * redirect (the key stays on the server the person chose), and throws ApiError: status 0 means nothing answered.
@@ -33,8 +55,9 @@ export async function call(auth, method, path, { query, body, timeoutMs = 4000 }
     }
     let text = "";
     try {
-      text = await res.text();
-    } catch {
+      text = await readCapped(res, MAX_BODY);
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(0, ctrl.signal.aborted ? "timeout" : "network");
     }
     let data = null;
