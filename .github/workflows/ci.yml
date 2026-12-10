@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Test
+        run: npm test
+      - name: Hooks stay quiet and exit 0 with no Jade connection
+        shell: bash
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/empty-config" CLAUDE_PLUGIN_DATA="$RUNNER_TEMP/data"
+          for ev in session-start post-tool-use stop pre-compact session-end; do
+            out=$(echo '{"session_id":"ci","cwd":"."}' | node scripts/hook.mjs "$ev")
+            test -z "$out" || { echo "$ev printed: $out"; exit 1; }
+          done
+          test "$(CLAUDE_CODE_MCP_SERVER_URL=https://jade.yup.fyi/mcp node scripts/mcp-headers.mjs)" = "{}"
+
+  validate:
+    name: claude plugin validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Validate the plugin and the marketplace
+        run: |
+          npx -y @anthropic-ai/claude-code@latest plugin validate .
+          npx -y @anthropic-ai/claude-code@latest plugin validate .claude-plugin/marketplace.json

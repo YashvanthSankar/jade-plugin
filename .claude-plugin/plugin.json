@@ -1,0 +1,26 @@
+{
+  "name": "jade",
+  "displayName": "Jade",
+  "version": "0.1.0",
+  "description": "Your agents never start from zero. Briefs each Claude Code session from its Jade task (checkpoint, decisions, rules for the files you're touching) and keeps the task's progress and checkpoints current while you work. No change in how you work.",
+  "author": {
+    "name": "Yashvanth S",
+    "url": "https://github.com/YashvanthSankar"
+  },
+  "homepage": "https://jade.yup.fyi/docs/agents",
+  "repository": "https://github.com/YashvanthSankar/jade-plugin",
+  "license": "MIT",
+  "keywords": [
+    "jade",
+    "memory",
+    "session-brief",
+    "checkpoints",
+    "coding-agents",
+    "mission-control",
+    "mcp"
+  ],
+  "privacyPolicyUrl": "https://jade.yup.fyi/privacy",
+  "termsOfServiceUrl": "https://jade.yup.fyi/terms",
+  "supportUrl": "https://github.com/YashvanthSankar/jade-plugin/issues",
+  "documentationUrl": "https://github.com/YashvanthSankar/jade-plugin#readme"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "jade",
+  "description": "Jade for Claude Code: session briefs, progress and checkpoints for your coding agents.",
+  "owner": {
+    "name": "Yashvanth S",
+    "url": "https://github.com/YashvanthSankar"
+  },
+  "plugins": [
+    {
+      "name": "jade",
+      "source": "./",
+      "description": "Your agents never start from zero: a ranked brief at session start, progress and checkpoints while you work.",
+      "category": "productivity",
+      "tags": ["memory", "agents", "mcp", "checkpoints"]
+    }
+  ]
+}
