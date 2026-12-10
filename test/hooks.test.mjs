@@ -335,6 +335,21 @@ describe("PostToolUse, Stop, PreCompact, SessionEnd", () => {
     assert.deepEqual(s.calls.filter((c) => c.method === "POST" && c.path !== "/api/v1/brief").map((c) => c.path), []);
   });
 
+  it("Stop and SessionEnd racing (claude -p exits right after a turn): one checkpoint, not two", async () => {
+    const s = await jade(holdingRoutes());
+    const w = world({ server: s.url });
+    const dir = repo(w.home);
+    await hook("session-start", start(dir), w.env);
+    await hook("post-tool-use", edit(dir, "src/auth.ts"), w.env);
+    await Promise.all([
+      hook("stop", { session_id: "s-1", cwd: dir, last_assistant_message: "Added the verify step." }, w.env),
+      hook("session-end", { session_id: "s-1", cwd: dir, reason: "other" }, w.env),
+    ]);
+    await until(() => s.calls.some((c) => c.path === "/api/v1/tasks/ORB-12/checkpoint"), 10_000, "checkpoint");
+    await new Promise((r) => setTimeout(r, 2000));
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/tasks/ORB-12/checkpoint").length, 1);
+  });
+
   it("stop_hook_active: does nothing", async () => {
     const s = await jade(holdingRoutes());
     const w = world({ server: s.url });

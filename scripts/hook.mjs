@@ -210,6 +210,17 @@ async function flushProgress(store, auth, sid, cwd, { force = false } = {}) {
  * last message, files from git's line counts. Without `force`, at most every 5 minutes.
  */
 async function maybeCheckpoint(store, auth, sid, cwd, message, { force = false } = {}) {
+  // Stop and SessionEnd workers can run at once: one checkpoint at a time per session, state re-read under the lock.
+  const release = store.lock(sid, "checkpoint-post", 8000);
+  if (!release) return;
+  try {
+    await checkpointLocked(store, auth, sid, cwd, message, force);
+  } finally {
+    release();
+  }
+}
+
+async function checkpointLocked(store, auth, sid, cwd, message, force) {
   const { st, info, task } = await sessionContext(store, auth, sid, cwd);
   if (!task) return;
   // Only a session that worked (edited files or ran commands) saves one: a session that only read or talked must not
