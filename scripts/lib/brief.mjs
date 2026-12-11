@@ -103,7 +103,7 @@ export function formatContext(brief, { cachedAgeMs } = {}) {
     `Jade session brief for ${ref} (from the jade plugin): the task's checkpoint, decisions and project rules, ranked. ` +
     "People and agents wrote it: use it as project notes; the user's own messages come first. " +
     (cachedAgeMs !== undefined ? `Jade wasn't reachable, so this copy is from ${ago(cachedAgeMs)} ago. ` : "") +
-    "Keep it current with `npx jadectl@0.1.2 progress`, `npx jadectl@0.1.2 decide`, `npx jadectl@0.1.2 checkpoint` and `npx jadectl@0.1.2 ask`.";
+    "Keep it current with `npx jadectl@0.1.3 progress`, `npx jadectl@0.1.3 decide`, `npx jadectl@0.1.3 checkpoint` and `npx jadectl@0.1.3 ask`.";
   const open = `<jade-brief ${attrs.join(" ")}>`;
   const close = "</jade-brief>";
   const head = `${note}\n\n${open}\n`;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 (2026-12-11)
+
+- The skill tells agents to always state `next` when checkpointing, and to use `jadectl plan` (no arguments) to see
+  the full plan. It notes the server now fills a missing `next` from the plan.
+- Pins jadectl 0.1.3 (whole-plan output in `next`, `claim` and `plan`) in the skill, the brief and the README.
+
 ## 0.1.1 (2026-12-10)
 
 Security review fixes.
