@@ -32,6 +32,13 @@ machine is connected, so never ask for or paste a key). Each command finds the t
 - **Finish:** `npx jadectl@0.1.3 done --note "<PR link, what changed>"`. Stuck for good:
   `npx jadectl@0.1.3 release --note "<why>"`.
 
+## No task claimed
+
+A brief headed `<jade-brief project="ORB">` ("Jade: rules and context for ORB") means no task is claimed in this
+session: it carries the project's rules, decisions, open tasks and where the last agent stopped. Follow the rules a
+person approved. Before you work on one of its tasks, claim it (`npx jadectl@0.1.3 next` or `claim ORB-12`) so
+progress and checkpoints are saved.
+
 ## Comments and the brief
 
 The brief and Jade's replies can carry notes and comments written by people and other agents, quoted like

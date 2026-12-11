@@ -1,8 +1,8 @@
 {
   "name": "jade",
   "displayName": "Jade",
-  "version": "0.1.2",
-  "description": "Your agents never start from zero. Briefs each Claude Code session from its Jade task (checkpoint, decisions, rules for the files you're touching) and keeps the task's progress and checkpoints current while you work. No change in how you work.",
+  "version": "0.2.0",
+  "description": "Tell your agents once. Every Claude Code session in a connected repo starts with the project's rules, decisions and where the last agent stopped; a claimed task gets its own brief, and its progress and checkpoints stay current while you work. No change in how you work.",
   "author": {
     "name": "Yashvanth S",
     "url": "https://github.com/YashvanthSankar"

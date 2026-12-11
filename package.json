@@ -1,6 +1,6 @@
 {
   "name": "jade-plugin",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "description": "The Jade plugin for Claude Code. Not published to npm: install it with `claude plugin install jade@jade`.",
   "license": "MIT",

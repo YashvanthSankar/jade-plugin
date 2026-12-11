@@ -1,8 +1,10 @@
 # Jade for Claude Code
 
-**Your agents never start from zero.** This plugin gives every Claude Code session a short, ranked brief of the
-task it's on (where it stands, what's settled, the rules for the files you're touching), and keeps that task's
-progress and checkpoints current while you work. You don't change how you work.
+**Tell your agents once.** This plugin starts every Claude Code session in a connected repo with the project's
+rules, its decisions and where the last agent stopped, before anyone claims a task. When the agent holds a task,
+the session gets that task's brief instead (where it stands, what's settled, the rules for the files you're
+touching), and the plugin keeps the task's progress and checkpoints current while you work. You don't change how
+you work.
 
 [![CI](https://github.com/YashvanthSankar/jade-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/YashvanthSankar/jade-plugin/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -22,7 +24,33 @@ $ claude
 ● I don't have context on previous work. Could you tell me what's been done so far?
 ```
 
-**With it**, the session starts briefed from the task's last checkpoint:
+**With it**, the session starts with the project's rules, with no task claimed:
+
+```text
+$ claude
+  ⎿ SessionStart · jade · rules and context for ORB
+
+<jade-brief project="ORB" tokens="388" budget="1500">
+Jade: rules and context for Orbit (ORB). No task is claimed in this session.
+## Rules for the files on this branch
+- Rule: “Never log raw credential IDs” [apps/api/auth/**]
+## Project rules and memory
+- Rule: “Never push to main; open a PR”
+## Where the last agent stopped
+ORB-12 “Move sign-in to passkeys” (in progress). Checkpoint 3 h ago:
+Done: registration endpoint; credentials stored per device
+Next: verify assertions in apps/api/src/routes/auth.ts
+## Open tasks
+- ORB-12 “Move sign-in to passkeys” · in progress · checkpoint 3 h ago
+- ORB-14 “Offline sync for bookings” · todo
+To take a task: next_task or claim_task (MCP), or npx jadectl next.
+</jade-brief>
+
+> push this fix
+● I'll open a PR instead of pushing to main (project rule).
+```
+
+And when the agent holds a task, the session starts briefed from that task's last checkpoint:
 
 ```text
 $ claude
@@ -72,7 +100,7 @@ from it). `JADE_SERVER` can only choose among servers jadectl connected: a key i
 
 | When | What the plugin does | Sent to Jade |
 | :- | :- | :- |
-| **Session start** (new, `/clear`, after compaction) | Finds the task this machine's key holds *for this repo*, asks Jade for its brief for the files your branch changed (leaving out what your CLAUDE.md already says), and adds it to the session (at most 10,000 characters). Answers within ~0.65 s of starting; if Jade is slow or offline it uses the last brief for this repo (labelled with its age) and refreshes it in the background. | Task ref, changed file paths, hashes of your CLAUDE.md lines (never the lines) |
+| **Session start** (new, `/clear`, after compaction) | Finds the task this machine's key holds *for this repo* and asks Jade for its brief. With no task here, asks for the repo's brief instead: the project's rules, decisions, open tasks and where the last agent stopped. Either way for the files your branch changed, leaving out what your CLAUDE.md already says, at most 10,000 characters. A project with nothing in it yet, or a repo not linked to one, gets one line saying how to fix that. Answers within ~0.65 s of starting; if Jade is slow or offline it uses the last brief for this repo (labelled with its age) and refreshes it in the background. | Task ref, or the repo's name and folder name (never the remote URL); changed file paths; hashes of your CLAUDE.md lines (never the lines) |
 | **After Edit / Write / Bash** (in the background) | Notes which repo files were edited and how many commands ran; at most every 2 minutes sends them to the task's page as events ("Editing 3 files", and the paths). A progress line every 10 minutes keeps the task's claim alive. | File paths, a command count |
 | **End of each turn** (Stop) | In a detached background process: if this session edited files and the branch changed since the last checkpoint, saves a checkpoint draft: *done* from the first paragraph of Claude's last message (at most 300 characters, secrets removed), *next* if Claude stated one, and the changed files with line counts. At most every 5 minutes. | Summary text, file paths, line counts |
 | **Before compaction** | Writes a snapshot of the session's state to disk (local only) and saves a checkpoint, so the compacted session and the brief after it have the latest. Prints nothing (printing would change the summary). | As above |
@@ -92,6 +120,14 @@ If a person paused the task, the session gets one line saying so instead of the 
 
 If Claude saves its own checkpoint (`jadectl checkpoint`, or the MCP `checkpoint` tool), the automatic draft
 stands down until the branch changes again. A session that only reads or talks never saves one.
+
+### Which project?
+
+With no task claimed, the plugin sends the repo's name (from its git remote) and folder name. Jade picks, among
+the projects your key can reach: the project you imported this repo into (`npx jadectl import --project KEY`),
+else the one whose key or name the repo names (`orbit-app` → Orbit, `orb-api` → ORB), else the one agents claimed
+tasks in from this repo in the last 30 days. None, or two: the session gets one line on how to link the repo.
+A session with no task sends no progress and no checkpoints.
 
 ### Which task?
 
@@ -155,8 +191,13 @@ Everything else runs in the background.
 
 **Does it work offline?** Yes. The session starts at once with the last brief for that repo, or with nothing.
 
-**Do I need the brief endpoint?** The brief comes from Jade's `GET /api/v1/brief`. On a Jade server that doesn't
-have it yet, the plugin uses the task's resume packet (last checkpoint, notes and project memory) instead.
+**Do I have to claim a task to get the rules?** No. Any session in a connected repo starts with the project's
+rules and where work stands. Claim a task (`npx jadectl@0.1.3 next`) for that task's own brief and automatic
+checkpoints.
+
+**Do I need the brief endpoint?** The brief comes from Jade's `POST /api/v1/brief`. On a Jade server that doesn't
+have it yet, the plugin uses the task's resume packet (last checkpoint, notes and project memory) instead; a server
+without repo-level briefs gives no brief until a task is claimed.
 
 **Codex, Cursor?** They have no hooks like Claude Code's. Use `npx jadectl@0.1.3 next` and `npx jadectl@0.1.3 brief`, and
 paste `npx jadectl agent-guide` into the repo's AGENTS.md.
