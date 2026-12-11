@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { CONTEXT_CAP } from "../scripts/lib/brief.mjs";
+import { CONTEXT_CAP, emptyLine, unlinkedLine } from "../scripts/lib/brief.mjs";
 import { KEY, context, fakeJade, holdingRoutes, hook, realDeadline, repo, until, world } from "./helpers.mjs";
 
 const servers = [];
@@ -29,12 +30,14 @@ describe("SessionStart", () => {
     assert.equal(s.calls.length, 0, "no request without a key");
   });
 
-  it("prints nothing when the key holds no task", async () => {
+  it("no task and no project for this repo: one short line on how to link it, nothing cached", async () => {
     const s = await jade({ "GET /api/v1/agents/me/tasks": () => ({ body: { tasks: [] } }) });
     const w = world({ server: s.url });
     const r = await hook("session-start", start(repo(w.home)), w.env);
     assert.equal(r.code, 0);
-    assert.equal(r.stdout, "");
+    assert.equal(context(r.stdout), unlinkedLine());
+    assert.ok(!context(r.stdout).includes("\n"), "one line");
+    assert.equal(existsSync(join(w.data, "cache")) ? readdirSync(join(w.data, "cache")).length : 0, 0);
   });
 
   it("briefs the session: task, the branch's changed files, client=claude-code, the key as Bearer", async () => {
@@ -152,8 +155,8 @@ describe("SessionStart", () => {
     const s = await jade(holdingRoutes({ runRepo: "other-repo" }));
     const w = world({ server: s.url });
     const r = await hook("session-start", start(repo(w.home, { name: "orbit-app", branch: "feat/unrelated" })), w.env);
-    assert.equal(r.stdout, "");
-    assert.ok(!s.calls.some((c) => c.path === "/api/v1/brief"));
+    assert.ok(!context(r.stdout).includes("ORB-12"));
+    assert.ok(!s.calls.some((c) => c.path === "/api/v1/brief" && c.body?.task), "no task brief");
   });
 
   it("one open task and an unrelated repo: nothing is sent (no brief, no progress, no checkpoint)", async () => {
@@ -166,8 +169,9 @@ describe("SessionStart", () => {
     await hook("stop", { session_id: "s-1", cwd: dir, last_assistant_message: "Done." }, w.env);
     await hook("session-end", { session_id: "s-1", cwd: dir, reason: "other" }, w.env);
     await new Promise((r2) => setTimeout(r2, 1500));
-    assert.ok(!s.calls.some((c) => c.path === "/api/v1/brief"), "no brief request");
-    assert.ok(s.calls.every((c) => c.method === "GET"), "no writes");
+    assert.ok(!s.calls.some((c) => c.path === "/api/v1/brief" && c.body?.task), "no task brief request");
+    // Only reads: the task lookup and the repo-level brief (names the repo, never the task).
+    assert.ok(s.calls.every((c) => c.method === "GET" || (c.path === "/api/v1/brief" && !c.body.task)), "no writes");
   });
 
   it("secret-like file names never leave the machine", async () => {
@@ -254,6 +258,109 @@ describe("SessionStart", () => {
       assert.equal(r.code, 0, ev);
       if (ev !== "session-start") assert.equal(r.stdout, "", ev);
     }
+  });
+});
+
+describe("SessionStart with no task claimed: the repo-level brief", () => {
+  const projectBrief = (text = "<jade-brief project=\"ORB\" budget=\"1500\">\nJade: rules and context for Orbit (ORB). No task is claimed in this session.\n\n## Project rules and memory\n- Rule: “Never push to main; open a PR” (by Sam, a person)\n</jade-brief>") => ({
+    task: null,
+    project: { key: "ORB", name: "Orbit" },
+    empty: false,
+    budget: 1500,
+    tokens: 80,
+    text,
+    items: [{}, {}],
+    leftOut: [],
+    deliveryId: "d9",
+  });
+  const noTask = { "GET /api/v1/agents/me/tasks": () => ({ body: { tasks: [] } }) };
+  const withRemote = (dir) => execFileSync("git", ["remote", "add", "origin", "git@github.com:acme/orbit-app.git"], { cwd: dir, stdio: "pipe" });
+
+  it("a mapped repo: the project's rules and where work stands, asked for by repo name and folder (never the remote URL)", async () => {
+    const s = await jade({ ...noTask, "POST /api/v1/brief": () => ({ body: projectBrief() }) });
+    const w = world({ server: s.url });
+    const dir = repo(w.home, { name: "orbit-checkout" });
+    withRemote(dir);
+    const r = await hook("session-start", start(dir), w.env);
+    assert.equal(r.code, 0);
+    const ctx = context(r.stdout);
+    assert.match(ctx, /^Jade rules and context for ORB \(from the jade plugin; no task claimed in this session\)/);
+    assert.match(ctx, /<jade-brief project="ORB" tokens="80" budget="1500">\nJade: rules and context for Orbit \(ORB\)/);
+    assert.match(ctx, /“Never push to main; open a PR”/);
+    assert.equal(ctx.match(/<\/jade-brief>/g).length, 1);
+    const b = s.calls.find((c) => c.path === "/api/v1/brief");
+    assert.equal(b.body.task, undefined);
+    assert.equal(b.body.repo, "orbit-app");
+    assert.equal(b.body.folder, "orbit-checkout");
+    assert.equal(b.body.client, "claude-code");
+    assert.equal(b.body.session, "s-1");
+    assert.deepEqual([...b.body.files].sort(), ["README.md", "src/auth.ts", "src/new.ts"]);
+    assert.ok(!JSON.stringify(s.calls.map((c) => c.body ?? null)).includes("github.com"), "the remote URL never leaves");
+    assert.equal(b.auth, `Bearer ${KEY}`);
+    // Cached for an offline start, and the session holds no task (the capture hooks stay idle).
+    await s.close();
+    const off = await hook("session-start", start(dir, { session_id: "s-2" }), w.env);
+    assert.match(context(off.stdout), /<jade-brief project="ORB"[^>]*cached="1 min ago">/);
+    assert.match(context(off.stdout), /Jade wasn't reachable/);
+  });
+
+  it("a project with nothing in it yet: one short line on how to add the first rule", async () => {
+    const s = await jade({ ...noTask, "POST /api/v1/brief": () => ({ body: { ...projectBrief(), empty: true } }) });
+    const w = world({ server: s.url });
+    const ctx = context((await hook("session-start", start(repo(w.home)), w.env)).stdout);
+    assert.equal(ctx, emptyLine("ORB"));
+    assert.match(ctx, /^Jade: ORB has no rules yet\. Tell your agents once/);
+  });
+
+  it("secrets in the brief text are redacted before they reach the session", async () => {
+    const key = `sk-ant-${"a1B2".repeat(8)}`;
+    const s = await jade({ ...noTask, "POST /api/v1/brief": () => ({ body: projectBrief(`Jade: rules and context for Orbit (ORB).\n- Fact: the staging key is ${key}`) }) });
+    const w = world({ server: s.url });
+    const ctx = context((await hook("session-start", start(repo(w.home)), w.env)).stdout);
+    assert.ok(!ctx.includes(key));
+    assert.match(ctx, /the staging key is \[redacted\]/);
+  });
+
+  it("an older server that doesn't know repo hints (400), or a folder outside git: nothing at all", async () => {
+    const s = await jade({ ...noTask, "POST /api/v1/brief": () => ({ status: 400, body: { error: "validation" } }) });
+    const w = world({ server: s.url });
+    assert.equal((await hook("session-start", start(repo(w.home)), w.env)).stdout, "");
+    const { mkdirSync } = await import("node:fs");
+    const plain = join(w.home, "not-a-repo");
+    mkdirSync(plain);
+    const before = s.calls.filter((c) => c.path === "/api/v1/brief").length;
+    assert.equal((await hook("session-start", start(plain, { session_id: "s-3" }), w.env)).stdout, "");
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/brief").length, before, "no brief request outside git");
+  });
+
+  it("a slow repo brief never holds the session up: nothing (or the cached copy) within the deadline, refreshed in the background", async () => {
+    let delay = 2500;
+    let briefs = 0;
+    const s = await jade({ ...noTask, "POST /api/v1/brief": () => ({ delay, body: projectBrief(`Repo brief number ${++briefs}.`) }) });
+    const w = world({ server: s.url });
+    const dir = repo(w.home);
+    const r = await hook("session-start", start(dir), realDeadline(w.env));
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, "");
+    assert.ok(r.ms < 1000, `took ${r.ms} ms; the server needed 2500`);
+    // The background refresh caches it; the next slow start uses that copy.
+    await until(() => existsSync(join(w.data, "cache")) && readdirSync(join(w.data, "cache")).length === 1, 15_000, "background refresh");
+    const again = await hook("session-start", start(dir, { session_id: "s-2" }), realDeadline(w.env));
+    assert.ok(again.ms < 1000, `took ${again.ms} ms`);
+    assert.match(context(again.stdout), /<jade-brief project="ORB"[^>]*cached=/);
+    assert.match(context(again.stdout), /Repo brief number \d\./);
+    delay = 0;
+  });
+
+  it("a claimed task still gets its own brief (no repo-level request)", async () => {
+    const s = await jade(holdingRoutes());
+    const w = world({ server: s.url });
+    const ctx = context((await hook("session-start", start(repo(w.home)), w.env)).stdout);
+    assert.match(ctx, /<jade-brief task="ORB-12"/);
+    const briefs = s.calls.filter((c) => c.path === "/api/v1/brief");
+    assert.equal(briefs.length, 1);
+    assert.equal(briefs[0].body.task, "ORB-12");
+    assert.equal(briefs[0].body.repo, undefined);
   });
 });
 
@@ -425,6 +532,6 @@ describe("PostToolUse, Stop, PreCompact, SessionEnd", () => {
     await hook("post-tool-use", edit(dir, "src/auth.ts"), w.env);
     await hook("stop", { session_id: "s-1", cwd: dir, last_assistant_message: "done" }, w.env);
     await new Promise((r) => setTimeout(r, 800));
-    assert.ok(s.calls.every((c) => c.method === "GET"), "no writes");
+    assert.ok(s.calls.every((c) => c.method === "GET" || (c.path === "/api/v1/brief" && !c.body.task)), "no writes");
   });
 });

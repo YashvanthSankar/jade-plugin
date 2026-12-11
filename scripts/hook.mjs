@@ -4,7 +4,7 @@
  *
  * Rules every event keeps (Claude Code must not notice us unless we have something to say):
  *  - exit 0 on every path, including errors (fail open); never `decision: block`;
- *  - stdout only for SessionStart's brief; nothing else ever prints;
+ *  - stdout only for SessionStart's brief (the task's, else the repo's project brief, else one line); nothing else prints;
  *  - SessionStart answers within ~0.75 s (live, else the last brief for this repo, else nothing);
  *  - network work after a turn (Stop, PreCompact, SessionEnd) runs in a detached background process.
  */
@@ -12,7 +12,7 @@ import { closeSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ApiError, call } from "./lib/api.mjs";
-import { budgetFromEnv, fetchBrief, formatContext, pausedLine } from "./lib/brief.mjs";
+import { budgetFromEnv, emptyLine, fetchBrief, fetchRepoBrief, formatContext, pausedLine, unlinkedLine } from "./lib/brief.mjs";
 import { repoClaudeMdHashes } from "./lib/claudemd.mjs";
 import { checkpointDraft, clip, manualCheckpointIn, progressSummary, progressText, redactSecrets, statsSignature } from "./lib/capture.mjs";
 import { dataDir, disabled, resolveAuth } from "./lib/config.mjs";
@@ -74,14 +74,19 @@ const meta = (info) => ({ client: CLIENT, ...(info?.repo ? { repo: info.repo.sli
 
 /* ---------------------------------------------------------------- SessionStart */
 
-/** The live path: which task, which files, then the brief. `{ task: null }` when this key holds none here. */
+/**
+ * The live path: which task, which files, then the brief. When this key holds no task here, `{ task: null, repo }`:
+ * the repo-level brief (the project's rules and where work stands), or what to say when there is none (see
+ * fetchRepoBrief). Outside a git repo, `{ task: null }` and nothing is asked.
+ */
 async function liveBrief(auth, cwd, timeoutMs, infoP = repoInfo(cwd), session = undefined) {
   const filesP = infoP.then((i) => (i ? changedFiles(i.root) : []));
   const ref = await findTask(auth, infoP, timeoutMs);
   const info = await infoP;
-  if (!ref) return { task: null, info };
   const claudeMd = info ? repoClaudeMdHashes(info.root) : [];
-  const brief = await fetchBrief(auth, ref, await filesP, { timeoutMs, budget: budgetFromEnv(env), claudeMd, session });
+  const opts = { timeoutMs, budget: budgetFromEnv(env), claudeMd, session };
+  if (!ref) return { task: null, info, repo: info ? await fetchRepoBrief(auth, info, await filesP, opts) : null };
+  const brief = await fetchBrief(auth, ref, await filesP, opts);
   return { task: ref, brief, info };
 }
 
@@ -104,10 +109,17 @@ async function sessionStart(input, store, auth) {
   const root = info?.root ?? cwd;
 
   if (res.ok) {
-    const { task, brief } = res.ok;
+    const { task, brief, repo } = res.ok;
     store.updateSession(sid, { task, taskCheckedAt: Date.now(), root, repo: info?.repo ?? "", branch: info?.branch ?? "" });
     if (!task) {
+      // No task here: the repo's project brief (cached like a task's), else one short line, else nothing.
+      if (repo?.kind === "repo") {
+        store.saveBrief(auth.server, root, kid, repo);
+        return formatContext(repo);
+      }
       store.dropBrief(auth.server, root);
+      if (repo?.kind === "empty") return emptyLine(repo.project);
+      if (repo?.kind === "unlinked") return unlinkedLine();
       return null;
     }
     if (!brief) return null;
@@ -128,7 +140,7 @@ async function sessionStart(input, store, auth) {
   // The refresh starts after the answer is written (starting a process is slow on Windows).
   if (res.timeout) afterAnswer = () => spawnWorker(store, { kind: "refresh", cwd, sid });
   if (!cached) return null;
-  store.updateSession(sid, { task: cached.brief.task, taskCheckedAt: Date.now(), root, repo: info?.repo ?? "", branch: info?.branch ?? "" });
+  store.updateSession(sid, { task: cached.brief.task ?? null, taskCheckedAt: Date.now(), root, repo: info?.repo ?? "", branch: info?.branch ?? "" });
   return formatContext(cached.brief, { cachedAgeMs: cached.age });
 }
 
@@ -361,7 +373,8 @@ async function worker(jobPath, store, auth) {
       store.saveBrief(auth.server, root, keyId(auth), r.brief);
       const st = store.loadSession(sid);
       if (!st.task) store.updateSession(sid, { task: r.task, taskCheckedAt: Date.now() });
-    } else if (!r.task || r.brief?.paused) store.dropBrief(auth.server, root);
+    } else if (!r.task && r.repo?.kind === "repo") store.saveBrief(auth.server, root, keyId(auth), r.repo);
+    else if (!r.task || r.brief?.paused) store.dropBrief(auth.server, root);
     return;
   }
   const force = job.kind !== "stop";
