@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-11)
 
 Tell your agents once: the brief no longer waits for a claimed task.
 
