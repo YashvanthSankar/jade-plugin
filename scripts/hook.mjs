@@ -32,6 +32,8 @@ const CHECKPOINT_EVERY_MS = 5 * 60_000;
 const TASK_RECHECK_MS = 2 * 60_000;
 const HEARTBEAT_EVERY_MS = 10 * 60_000;
 const CLIENT = "Claude Code";
+/** The "not linked" line shows at most once per repo in this long. */
+const UNLINKED_NOTICE_MS = 30 * 24 * 3600_000;
 /** Work SessionStart leaves until its answer is on stdout. */
 let afterAnswer = null;
 
@@ -119,7 +121,11 @@ async function sessionStart(input, store, auth) {
       }
       store.dropBrief(auth.server, root);
       if (repo?.kind === "empty") return emptyLine(repo.project);
-      if (repo?.kind === "unlinked") return unlinkedLine();
+      // Never on every session: once per repo in 30 days, and never for a repo with no remote (scratch folders).
+      if (repo?.kind === "unlinked" && info?.hasRemote && !store.noticeShown(auth.server, root, "unlinked", UNLINKED_NOTICE_MS)) {
+        store.markNotice(auth.server, root, "unlinked");
+        return unlinkedLine();
+      }
       return null;
     }
     if (!brief) return null;

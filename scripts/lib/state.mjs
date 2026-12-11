@@ -65,6 +65,24 @@ export class Store {
     rmSync(this.cacheFile(server, root), { force: true });
   }
 
+  /* ---------- one-time notices per repo (kept apart from the brief cache, which is dropped) ---------- */
+
+  noticeFile(server, root) {
+    return this.path("notices", `${hash(`${server}\n${root}`).slice(0, 32)}.json`);
+  }
+
+  /** True when the notice `kind` was shown for this repo in the last `maxAgeMs`. */
+  noticeShown(server, root, kind, maxAgeMs, now = Date.now()) {
+    const at = Number(this.readJson(this.noticeFile(server, root))?.[kind]);
+    return Number.isFinite(at) && now - at >= 0 && now - at < maxAgeMs;
+  }
+
+  markNotice(server, root, kind, now = Date.now()) {
+    this.ensure("notices");
+    const p = this.noticeFile(server, root);
+    this.writeJson(p, { ...(this.readJson(p) ?? {}), [kind]: now });
+  }
+
   /* ---------- per session ---------- */
 
   sid(sessionId) {

@@ -29,12 +29,15 @@ export function repoNameFromRemote(remote) {
   return basename(remote.replace(/\.git$/, "").replace(/[:/]+$/, "")).replace(/^.*:/, "");
 }
 
-/** The repo this session runs in: root folder, branch, repo name (from origin, else the folder). Null outside git. */
+/**
+ * The repo this session runs in: root folder, branch, repo name (from origin, else the folder), and whether it has an
+ * origin remote at all. Null outside git.
+ */
 export async function repoInfo(cwd) {
   const [root, branch, remote] = await Promise.all([git(cwd, ["rev-parse", "--show-toplevel"]), git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]), git(cwd, ["remote", "get-url", "origin"])]);
   if (!root) return null;
   const folder = basename(root);
-  return { root, branch: branch && branch !== "HEAD" ? branch : "", repo: repoNameFromRemote(remote) || folder, folder };
+  return { root, branch: branch && branch !== "HEAD" ? branch : "", repo: repoNameFromRemote(remote) || folder, folder, hasRemote: !!remote };
 }
 
 /** The default branch to compare against: origin/HEAD, else origin/main, origin/master, main, master. */

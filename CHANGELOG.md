@@ -10,8 +10,10 @@ Tell your agents once: the brief no longer waits for a claimed task.
   the repo's name and folder (names only, never the remote URL); Jade finds the project the repo was imported into,
   else the one whose key or name the repo names, among the projects the key can reach. Needs a Jade server with
   repo-level briefs; an older server answers 400 and the plugin stays silent.
-- A project with nothing in it yet gets one line on how to add the first rule; a repo that isn't linked to a
-  project gets one line on how to link it (`npx jadectl import --project KEY`). Outside a git repo, nothing.
+- A project with nothing in it yet gets one line on how to add the first rule. A repo that isn't linked to a
+  project gets one line on how to link it (`npx jadectl import --project KEY`), at most once per repo every 30
+  days (recorded in the plugin's data folder), and never for a repo with no git remote. Outside a git repo,
+  nothing.
 - Repo-level briefs are cached per repo like task briefs, so a slow or offline Jade still starts the session at
   once (labelled with the copy's age) and refreshes in the background. The same deadline, timeouts and key rule
   apply.

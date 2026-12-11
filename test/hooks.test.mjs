@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { CONTEXT_CAP, emptyLine, unlinkedLine } from "../scripts/lib/brief.mjs";
@@ -30,14 +30,49 @@ describe("SessionStart", () => {
     assert.equal(s.calls.length, 0, "no request without a key");
   });
 
-  it("no task and no project for this repo: one short line on how to link it, nothing cached", async () => {
+  it("no task and no project for this repo: one short line on how to link it, once per repo in 30 days, nothing cached", async () => {
     const s = await jade({ "GET /api/v1/agents/me/tasks": () => ({ body: { tasks: [] } }) });
     const w = world({ server: s.url });
-    const r = await hook("session-start", start(repo(w.home)), w.env);
+    const dir = repo(w.home);
+    execFileSync("git", ["remote", "add", "origin", "git@github.com:acme/orbit-app.git"], { cwd: dir, stdio: "pipe" });
+    const r = await hook("session-start", start(dir), w.env);
     assert.equal(r.code, 0);
     assert.equal(context(r.stdout), unlinkedLine());
     assert.ok(!context(r.stdout).includes("\n"), "one line");
     assert.equal(existsSync(join(w.data, "cache")) ? readdirSync(join(w.data, "cache")).length : 0, 0);
+    // Shown once: the next sessions in this repo get nothing (Jade is still asked, in case it got linked).
+    for (const sid of ["s-2", "s-3"]) {
+      const again = await hook("session-start", start(dir, { session_id: sid }), w.env);
+      assert.equal(again.code, 0);
+      assert.equal(again.stdout, "");
+    }
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/brief").length, 3);
+    // Another linked-less repo with a remote gets its own one line.
+    const other = repo(w.home, { name: "lumen-web" });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/lumen-web.git"], { cwd: other, stdio: "pipe" });
+    assert.equal(context((await hook("session-start", start(other, { session_id: "s-4" }), w.env)).stdout), unlinkedLine());
+    // After 30 days it may show once more.
+    const notices = join(w.data, "notices");
+    for (const f of readdirSync(notices)) {
+      const p = join(notices, f);
+      const v = JSON.parse(readFileSync(p, "utf8"));
+      v.unlinked -= 31 * 24 * 3600_000;
+      writeFileSync(p, JSON.stringify(v));
+    }
+    assert.equal(context((await hook("session-start", start(dir, { session_id: "s-5" }), w.env)).stdout), unlinkedLine());
+    assert.equal((await hook("session-start", start(dir, { session_id: "s-6" }), w.env)).stdout, "");
+  });
+
+  it("a repo with no git remote (a scratch folder) never gets the not-linked line", async () => {
+    const s = await jade({ "GET /api/v1/agents/me/tasks": () => ({ body: { tasks: [] } }) });
+    const w = world({ server: s.url });
+    const dir = repo(w.home, { name: "scratch" });
+    for (const sid of ["s-1", "s-2"]) {
+      const r = await hook("session-start", start(dir, { session_id: sid }), w.env);
+      assert.equal(r.code, 0);
+      assert.equal(r.stdout, "");
+    }
+    assert.ok(!existsSync(join(w.data, "notices")), "nothing recorded");
   });
 
   it("briefs the session: task, the branch's changed files, client=claude-code, the key as Bearer", async () => {
