@@ -231,9 +231,10 @@ export class Store {
     return job;
   }
 
-  /** Removes session files and jobs older than `maxAgeMs` (a week by default). Best effort. */
-  sweep(maxAgeMs = 7 * 24 * 3600_000, now = Date.now()) {
-    for (const sub of ["sessions", "jobs"]) {
+  /** Removes session files and jobs older than `maxAgeMs` (a week), cached briefs and notices older than `keepMs` (30 days). Best effort. */
+  sweep(maxAgeMs = 7 * 24 * 3600_000, now = Date.now(), keepMs = 30 * 24 * 3600_000) {
+    // Sessions and jobs after a week; cached briefs and per-repo notices after 30 days.
+    for (const [sub, age] of [["sessions", maxAgeMs], ["jobs", maxAgeMs], ["cache", keepMs], ["notices", keepMs]]) {
       let names = [];
       try {
         names = readdirSync(this.path(sub));
@@ -243,7 +244,7 @@ export class Store {
       for (const n of names.slice(0, 2000)) {
         const p = this.path(sub, n);
         try {
-          if (now - statSync(p).mtimeMs > maxAgeMs) rmSync(p, { force: true });
+          if (now - statSync(p).mtimeMs > age) rmSync(p, { force: true });
         } catch {
           // gone already
         }

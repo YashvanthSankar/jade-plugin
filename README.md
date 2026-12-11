@@ -100,7 +100,7 @@ from it). `JADE_SERVER` can only choose among servers jadectl connected: a key i
 
 | When | What the plugin does | Sent to Jade |
 | :- | :- | :- |
-| **Session start** (new, `/clear`, after compaction) | Finds the task this machine's key holds *for this repo* and asks Jade for its brief. With no task here, asks for the repo's brief instead: the project's rules, decisions, open tasks and where the last agent stopped. Either way for the files your branch changed, leaving out what your CLAUDE.md already says, at most 10,000 characters. A project with nothing in it yet gets one line on adding the first rule; a repo with a git remote that isn't linked to a project gets one line on linking it, at most once every 30 days. Answers within ~0.65 s of starting; if Jade is slow or offline it uses the last brief for this repo (labelled with its age) and refreshes it in the background. | Task ref, or the repo's name and folder name (never the remote URL); changed file paths; hashes of your CLAUDE.md lines (never the lines) |
+| **Session start** (new, `/clear`, after compaction) | Finds the task this machine's key holds *for this repo* and asks Jade for its brief. With no task here, asks for the repo's brief instead: the project's rules, decisions, open tasks and where the last agent stopped. The repo brief is asked for alongside the task lookup, so it costs no extra wait. Either way for the files your branch changed, leaving out what your CLAUDE.md already says, at most 10,000 characters. A project with nothing in it yet gets one line on adding the first rule; a repo with a git remote that isn't linked to a project gets one line on linking it, at most once every 30 days. Answers within ~0.65 s of starting; if Jade is slow or offline it uses the last brief for this repo (labelled with its age) and refreshes it in the background. | Task ref, or the repo's name and folder name (never the remote URL); changed file paths; hashes of your CLAUDE.md lines (never the lines) |
 | **After Edit / Write / Bash** (in the background) | Notes which repo files were edited and how many commands ran; at most every 2 minutes sends them to the task's page as events ("Editing 3 files", and the paths). A progress line every 10 minutes keeps the task's claim alive. | File paths, a command count |
 | **End of each turn** (Stop) | In a detached background process: if this session edited files and the branch changed since the last checkpoint, saves a checkpoint draft: *done* from the first paragraph of Claude's last message (at most 300 characters, secrets removed), *next* if Claude stated one, and the changed files with line counts. At most every 5 minutes. | Summary text, file paths, line counts |
 | **Before compaction** | Writes a snapshot of the session's state to disk (local only) and saves a checkpoint, so the compacted session and the brief after it have the latest. Prints nothing (printing would change the summary). | As above |
@@ -123,10 +123,12 @@ stands down until the branch changes again. A session that only reads or talks n
 
 ### Which project?
 
-With no task claimed, the plugin sends the repo's name (from its git remote) and folder name. Jade picks, among
-the projects your key can reach: the project you imported this repo into (`npx jadectl import --project KEY`),
-else the one whose key or name the repo names (`orbit-app` → Orbit, `orb-api` → ORB), else the one agents claimed
-tasks in from this repo in the last 30 days. None, or two: the session gets one line on how to link the repo, at most once per repo every 30 days, and never
+The plugin sends the repo's name (from its git remote, credentials stripped) and folder name, never the remote
+URL. Jade picks, among the projects your key can reach: the project a person imported this repo into
+(`npx jadectl import --project KEY`; an agent's import doesn't count), else the one whose key or whole name is
+the repo's name, else the one agents claimed tasks in from this repo in the last 30 days, else the one whose key
+or name is a whole word of the repo's name (`orbit-web` → Orbit, `orb-api` → ORB; never inside a word). If the
+deciding rule matches two projects, or the rules disagree, Jade doesn't guess. None, or two: the session gets one line on how to link the repo, at most once per repo every 30 days, and never
 for a repo with no git remote.
 A session with no task sends no progress and no checkpoints.
 

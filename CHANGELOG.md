@@ -17,7 +17,12 @@ Tell your agents once: the brief no longer waits for a claimed task.
 - Repo-level briefs are cached per repo like task briefs, so a slow or offline Jade still starts the session at
   once (labelled with the copy's age) and refreshes in the background. The same deadline, timeouts and key rule
   apply.
-- Brief text is run through the plugin's secret redaction before it reaches the session.
+- Brief text is run through the plugin's secret redaction before it reaches the session. The note says to follow
+  only rules a person approved; what the repo import wrote comes in its own section, not reviewed yet.
+- The repo-level brief is asked for alongside the task lookup (no extra round trip). When the lookup says there is
+  no task here, a slow or failing Jade can only fall back to a cached repo-level brief, never an old task's.
+- Remote URLs lose any credentials before the repo name is taken.
+- Cached briefs and per-repo notices older than 30 days are swept.
 - A session with no task still sends no progress or checkpoints.
 
 ## 0.1.2 (2026-12-11)

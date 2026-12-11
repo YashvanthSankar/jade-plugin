@@ -26,7 +26,8 @@ export function git(cwd, args, timeoutMs = 1500) {
 /** The repo name from an origin URL (`git@github.com:acme/orbit-app.git` → `orbit-app`). */
 export function repoNameFromRemote(remote) {
   if (!remote) return "";
-  return basename(remote.replace(/\.git$/, "").replace(/[:/]+$/, "")).replace(/^.*:/, "");
+  // Credentials in the URL (`https://user:token@host/…`, `git@host:…`) are dropped first.
+  return basename(remote.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/@]*@/i, "$1").replace(/\.git$/, "").replace(/[:/]+$/, "")).replace(/^.*:/, "");
 }
 
 /**

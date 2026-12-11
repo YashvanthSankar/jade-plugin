@@ -21,7 +21,7 @@ export async function fakeJade(routes = {}) {
     req.on("data", (d) => (raw += d));
     req.on("end", async () => {
       const u = new URL(req.url, "http://x");
-      const c = { method: req.method, path: u.pathname, query: Object.fromEntries(u.searchParams), auth: req.headers.authorization ?? null, session: req.headers["x-jade-session"] ?? null, body: raw ? JSON.parse(raw) : undefined };
+      const c = { at: Date.now(), method: req.method, path: u.pathname, query: Object.fromEntries(u.searchParams), auth: req.headers.authorization ?? null, session: req.headers["x-jade-session"] ?? null, body: raw ? JSON.parse(raw) : undefined };
       calls.push(c);
       const h = routes[`${req.method} ${u.pathname}`];
       const r = h ? h(c) : { status: 404, body: { error: "not_found" } };

@@ -79,15 +79,25 @@ const meta = (info) => ({ client: CLIENT, ...(info?.repo ? { repo: info.repo.sli
 /**
  * The live path: which task, which files, then the brief. When this key holds no task here, `{ task: null, repo }`:
  * the repo-level brief (the project's rules and where work stands), or what to say when there is none (see
- * fetchRepoBrief). Outside a git repo, `{ task: null }` and nothing is asked.
+ * fetchRepoBrief). Outside a git repo, `{ task: null }` and nothing is asked. The repo-level brief is asked for at the
+ * same time as the task lookup (one round trip less when there is no task; its answer is unused when there is one).
+ * `seen.noTask` is set once the lookup has said there is no task here, so a fallback never serves a task's brief.
  */
-async function liveBrief(auth, cwd, timeoutMs, infoP = repoInfo(cwd), session = undefined) {
+async function liveBrief(auth, cwd, timeoutMs, infoP = repoInfo(cwd), session = undefined, seen = {}) {
   const filesP = infoP.then((i) => (i ? changedFiles(i.root) : []));
+  const ctxP = infoP.then((info) => ({ info, opts: { timeoutMs, budget: budgetFromEnv(env), claudeMd: info ? repoClaudeMdHashes(info.root) : [], session } }));
+  const repoP = ctxP.then(async ({ info, opts }) => (info ? fetchRepoBrief(auth, info, await filesP, opts) : null)).then(
+    (v) => ({ v }),
+    (e) => ({ e }),
+  );
   const ref = await findTask(auth, infoP, timeoutMs);
-  const info = await infoP;
-  const claudeMd = info ? repoClaudeMdHashes(info.root) : [];
-  const opts = { timeoutMs, budget: budgetFromEnv(env), claudeMd, session };
-  if (!ref) return { task: null, info, repo: info ? await fetchRepoBrief(auth, info, await filesP, opts) : null };
+  const { info, opts } = await ctxP;
+  if (!ref) {
+    seen.noTask = true;
+    const r = await repoP;
+    if (r.e) throw r.e;
+    return { task: null, info, repo: r.v };
+  }
   const brief = await fetchBrief(auth, ref, await filesP, opts);
   return { task: ref, brief, info };
 }
@@ -100,7 +110,8 @@ async function sessionStart(input, store, auth) {
   const kid = keyId(auth);
   let info = null;
   const infoP = repoInfo(cwd).then((i) => (info = i));
-  const live = liveBrief(auth, cwd, 4000, infoP, sid).then(
+  const seen = {};
+  const live = liveBrief(auth, cwd, 4000, infoP, sid, seen).then(
     (v) => ({ ok: v }),
     (e) => ({ err: e }),
   );
@@ -142,7 +153,9 @@ async function sessionStart(input, store, auth) {
     return null;
   }
   // Offline, slow or failing: the last brief for this repo, labelled with its age.
-  const cached = store.loadBrief(auth.server, root, kid, CACHE_MAX_AGE_MS);
+  let cached = store.loadBrief(auth.server, root, kid, CACHE_MAX_AGE_MS);
+  // The lookup already said this key holds no task here: only a repo-level copy (no task) may stand in.
+  if (cached && seen.noTask && cached.brief.task) cached = null;
   // The refresh starts after the answer is written (starting a process is slow on Windows).
   if (res.timeout) afterAnswer = () => spawnWorker(store, { kind: "refresh", cwd, sid });
   if (!cached) return null;

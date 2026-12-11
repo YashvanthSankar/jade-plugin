@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { CONTEXT_CAP, budgetFromEnv, clean, formatContext } from "../scripts/lib/brief.mjs";
@@ -78,6 +78,8 @@ describe("paths", () => {
   it("repo names from remotes", () => {
     assert.equal(repoNameFromRemote("git@github.com:acme/orbit-app.git"), "orbit-app");
     assert.equal(repoNameFromRemote("https://github.com/acme/orbit-app"), "orbit-app");
+    assert.equal(repoNameFromRemote("https://sam:ghp_token123@github.com/acme/orbit-app.git"), "orbit-app");
+    assert.equal(repoNameFromRemote("ssh://deploy@host:22/acme/orbit-app.git"), "orbit-app");
     assert.equal(repoNameFromRemote(""), "");
   });
 });
@@ -345,5 +347,35 @@ describe("plugin files", () => {
     const mk = json(".claude-plugin/marketplace.json");
     assert.equal(mk.name, "jade");
     assert.deepEqual(mk.plugins.map((p) => [p.name, p.source]), [["jade", "./"]]);
+  });
+});
+
+describe("sweep", () => {
+  it("drops sessions and jobs after a week, cached briefs and notices after 30 days", () => {
+    const w = world({});
+    const s = new Store(w.data);
+    const day = 24 * 3600_000;
+    const now = Date.now();
+    const put = (sub, name, ageDays) => {
+      mkdirSync(join(w.data, sub), { recursive: true });
+      const p = join(w.data, sub, name);
+      writeFileSync(p, "{}");
+      const t = (now - ageDays * day) / 1000;
+      utimesSync(p, t, t);
+      return p;
+    };
+    const files = {
+      oldSession: put("sessions", "a.json", 8),
+      newSession: put("sessions", "b.json", 2),
+      oldCache: put("cache", "c.json", 31),
+      newCache: put("cache", "d.json", 8),
+      oldNotice: put("notices", "e.json", 31),
+      newNotice: put("notices", "f.json", 29),
+    };
+    s.sweep(undefined, now);
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(files).map(([k, p]) => [k, existsSync(p)])),
+      { oldSession: false, newSession: true, oldCache: false, newCache: true, oldNotice: false, newNotice: true },
+    );
   });
 });
