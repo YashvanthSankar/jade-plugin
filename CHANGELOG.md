@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+Claude Code's todo list becomes the task's checklist in Jade, so you can watch it tick.
+
+- PostToolUse now listens for `TodoWrite`, the task tools (`TaskCreate`, `TaskUpdate`) and `ExitPlanMode`, only
+  for a session that holds a Jade task. The list is kept in the session's state (texts redacted with the same
+  rules as checkpoints, clipped to 500 characters, at most 50 steps sent).
+- No checklist on the task yet: the list becomes it (`POST /api/v1/pages/task/:ref/plan` with `steps`). After
+  that, a step is ticked when the todo with the same normalized text (case, spacing, backticks and trailing
+  punctuation ignored; the k-th copy of a text matches the k-th) is completed, and marked doing when it starts
+  (`{ step, state }`). Nothing fuzzier.
+- A checklist the plugin didn't write in this session (a person's, or an agent's from `plan`) is never replaced,
+  and its steps never move backwards. The plugin's own checklist follows the list when Claude adds, removes or
+  renames items.
+- An approved plan (ExitPlanMode) sets an empty checklist from its steps when it states them plainly: numbered
+  headings, else the longest numbered list, else checkboxes. Prose plans give nothing. Claude's own list then
+  takes over the plugin's checklist.
+- The checklist is read with `GET /api/v1/pages/task/:ref`, which marks nothing read. People's comments that come
+  back with a plan write (Jade marks those read) are passed to Claude's next turn as context, redacted.
+- At most one sync every 5 seconds per session, one at a time, after a 1-second wait for a burst of task
+  creations; the same list is never sent twice. A failed sync is silent and goes out with the next edit or
+  command; a server without task pages is not asked again in that session.
+- Pins jadectl 0.1.5 in the skill, the brief and the README.
+
 ## 0.2.0 (2026-12-11)
 
 Tell your agents once: the brief no longer waits for a claimed task.
