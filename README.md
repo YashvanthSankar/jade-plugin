@@ -139,7 +139,7 @@ One Claude Code key serves every repo on your machine, so the plugin only uses a
 this repo: the branch names it (`feat/orb-12-passkeys`), it was claimed from this repo, or its project's key or
 name is in the repo name (`orb-api`, `orbit-app`). Otherwise it sends nothing at all, even when the key holds
 only one task: no brief request, no progress, no checkpoint. If two tasks match, it does nothing too. Claim one
-here with `npx jadectl@0.1.5 next` (or ask Claude to "take the next Jade task") and the plugin picks it up.
+here with `npx jadectl@0.1.6 next` (or ask Claude to "take the next Jade task") and the plugin picks it up.
 
 ## Privacy
 
@@ -162,8 +162,7 @@ here with `npx jadectl@0.1.5 next` (or ask Claude to "take the next Jade task") 
 ## Safe by design
 
 - Every hook exits 0 on any error and never blocks Claude Code (no `decision: block`, ever).
-- Nothing is printed unless there is a brief to add, or people's comments came back while the checklist was
-  updated (Jade counts those as read, so Claude gets them on its next turn instead of losing them).
+- Nothing is printed unless there is a brief to add.
 - Network work after a turn runs in a detached background process, so Claude Code never waits for it.
 - Hooks run with exec form (`node <script>`): no shell, paths with spaces work, and Windows works without
   Git Bash.
@@ -199,14 +198,14 @@ Everything else runs in the background.
 **Does it work offline?** Yes. The session starts at once with the last brief for that repo, or with nothing.
 
 **Do I have to claim a task to get the rules?** No. Any session in a connected repo starts with the project's
-rules and where work stands. Claim a task (`npx jadectl@0.1.5 next`) for that task's own brief and automatic
+rules and where work stands. Claim a task (`npx jadectl@0.1.6 next`) for that task's own brief and automatic
 checkpoints.
 
 **Do I need the brief endpoint?** The brief comes from Jade's `POST /api/v1/brief`. On a Jade server that doesn't
 have it yet, the plugin uses the task's resume packet (last checkpoint, notes and project memory) instead; a server
 without repo-level briefs gives no brief until a task is claimed.
 
-**Codex, Cursor?** They have no hooks like Claude Code's. Use `npx jadectl@0.1.5 next` and `npx jadectl@0.1.5 brief`, and
+**Codex, Cursor?** They have no hooks like Claude Code's. Use `npx jadectl@0.1.6 next` and `npx jadectl@0.1.6 brief`, and
 paste `npx jadectl agent-guide` into the repo's AGENTS.md.
 
 **Will it touch my repo?** No. It only reads git (with `--no-optional-locks`, so it never takes git's index lock

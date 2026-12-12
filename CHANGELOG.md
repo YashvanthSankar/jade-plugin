@@ -17,12 +17,12 @@ Claude Code's todo list becomes the task's checklist in Jade, so you can watch i
 - An approved plan (ExitPlanMode) sets an empty checklist from its steps when it states them plainly: numbered
   headings, else the longest numbered list, else checkboxes. Prose plans give nothing. Claude's own list then
   takes over the plugin's checklist.
-- The checklist is read with `GET /api/v1/pages/task/:ref`, which marks nothing read. People's comments that come
-  back with a plan write (Jade marks those read) are passed to Claude's next turn as context, redacted.
+- The checklist is read with the read-only `GET /api/v1/pages/task/:ref/plan` (older servers: the task page,
+  `GET /api/v1/pages/task/:ref`). Neither marks anything read. Nothing is printed: stdout stays SessionStart's only.
 - At most one sync every 5 seconds per session, one at a time, after a 1-second wait for a burst of task
   creations; the same list is never sent twice. A failed sync is silent and goes out with the next edit or
-  command; a server without task pages is not asked again in that session.
-- Pins jadectl 0.1.5 in the skill, the brief and the README.
+  command; a task the server has no pages for is not asked about again in that session (another task still is).
+- Pins jadectl 0.1.6 in the skill, the brief and the README.
 
 ## 0.2.0 (2026-12-11)
 

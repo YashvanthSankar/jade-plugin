@@ -609,13 +609,15 @@ describe("PostToolUse: Claude Code's list becomes the task's checklist", () => {
   const todo = (content, status = "pending") => ({ content, status, activeForm: content });
 
   /** A fake Jade that keeps the task's plan like the server's setPlan does (states stay with their position). */
-  function planRoutes(initial = [], { by = "agent", extra = {} } = {}) {
+  function planRoutes(initial = [], { by = "agent", extra = {}, ref = "ORB-12" } = {}) {
     const plan = initial.map((t) => ({ text: typeof t === "string" ? t : t.text, state: (typeof t === "object" && t.state) || "todo", by }));
     const blocks = () => plan.map((s, i) => ({ id: `b${i}`, section: "plan", kind: "step", position: i + 1, body: { text: s.text, state: s.state }, author: { type: s.by, name: s.by === "user" ? "Mira" : "Claude Code" } }));
+    const steps = () => plan.map((s, i) => ({ id: `b${i}`, n: i + 1, text: s.text, state: s.state, authorType: s.by }));
     const routes = holdingRoutes({
       extra: {
-        "GET /api/v1/pages/task/ORB-12": () => ({ body: { task: { ref: "ORB-12" }, plan: blocks(), comments: [] } }),
-        "POST /api/v1/pages/task/ORB-12/plan": (c) => {
+        [`GET /api/v1/pages/task/${ref}/plan`]: () => ({ body: { ref, total: plan.length, done: plan.filter((p) => p.state === "done").length, current: null, steps: steps() } }),
+        [`GET /api/v1/pages/task/${ref}`]: () => ({ body: { task: { ref }, plan: blocks(), comments: [] } }),
+        [`POST /api/v1/pages/task/${ref}/plan`]: (c) => {
           const b = c.body;
           if (b.steps) {
             b.steps.forEach((text, i) => {
@@ -631,7 +633,7 @@ describe("PostToolUse: Claude Code's list becomes the task's checklist", () => {
     });
     return { routes, plan };
   }
-  const planCalls = (s) => s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12/plan").map((c) => c.body);
+  const planCalls = (s) => s.calls.filter((c) => c.method === "POST" && c.path === "/api/v1/pages/task/ORB-12/plan").map((c) => c.body);
 
   it("an empty checklist is set from the todo list; started and finished items get their states; prints nothing", async () => {
     const { routes, plan } = planRoutes();
@@ -750,7 +752,7 @@ describe("PostToolUse: Claude Code's list becomes the task's checklist", () => {
     assert.equal(r.code, 0);
     assert.equal(r.stdout, "");
     await hook("post-tool-use", todoWrite(dir, [todo("Add the table", "completed")]), w.env);
-    assert.equal(s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12").length, 1);
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12").length, 1, "page asked once (after the plan route's 404), then never again");
     const down = world({ server: "http://127.0.0.1:9", extraEnv: fast });
     const r2 = await hook("post-tool-use", todoWrite(repo(down.home), [todo("x")]), down.env);
     assert.equal(r2.code, 0);
@@ -786,20 +788,59 @@ describe("PostToolUse: Claude Code's list becomes the task's checklist", () => {
     assert.deepEqual(plan.map((p) => [p.text, p.state]), [["Add the passkeys table", "done"], ["Write the verify route", "todo"]]);
   });
 
-  it("people's comments that come back with a plan write reach Claude's next turn (redacted)", async () => {
+  it("reads the checklist with the read-only plan route, never the whole page", async () => {
+    const { routes } = planRoutes(["Add the table"], { by: "user" });
+    const s = await jade(routes);
+    const w = world({ server: s.url, extraEnv: fast });
+    const dir = repo(w.home);
+    await hook("session-start", start(dir), w.env);
+    await hook("post-tool-use", todoWrite(dir, [todo("Add the table", "completed")]), w.env);
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12/plan" && c.method === "GET").length, 1);
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12").length, 0);
+    assert.deepEqual(planCalls(s).slice(-1), [{ step: 1, state: "done" }]);
+  });
+
+  it("an older server without the plan route (404): falls back to the task page", async () => {
+    const { routes, plan } = planRoutes(["Add the table"], { by: "user" });
+    delete routes["GET /api/v1/pages/task/ORB-12/plan"];
+    const s = await jade(routes);
+    const w = world({ server: s.url, extraEnv: fast });
+    const dir = repo(w.home);
+    await hook("session-start", start(dir), w.env);
+    await hook("post-tool-use", todoWrite(dir, [todo("Add the table", "completed")]), w.env);
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12").length, 1);
+    assert.equal(plan[0].state, "done");
+  });
+
+  it("prints nothing even when a plan write answers with comments", async () => {
     const { routes } = planRoutes();
     const ok = routes["POST /api/v1/pages/task/ORB-12/plan"];
-    routes["POST /api/v1/pages/task/ORB-12/plan"] = (c) => {
-      const r = ok(c);
-      return c.body.steps ? { body: { ...r.body, comments: [{ id: "c1" }], commentsText: "Mira: use the staging key ghp_abcdefghijklmnop1234 please" } } : r;
-    };
+    routes["POST /api/v1/pages/task/ORB-12/plan"] = (c) => ({ body: { ...ok(c).body, comments: [{ id: "c1" }], commentsText: "Mira: hello" } });
     const s = await jade(routes);
     const w = world({ server: s.url, extraEnv: fast });
     const dir = repo(w.home);
     await hook("session-start", start(dir), w.env);
     const r = await hook("post-tool-use", todoWrite(dir, [todo("Add the table")]), w.env);
-    const out = JSON.parse(r.stdout).hookSpecificOutput;
-    assert.equal(out.hookEventName, "PostToolUse");
-    assert.match(out.additionalContext, /Mira: use the staging key \[redacted\] please/);
+    assert.equal(r.code, 0);
+    assert.equal(r.stdout, "");
   });
+
+  it("a task without task pages turns the sync off for that task only: another task held later still syncs", async () => {
+    let held = "ORB-12";
+    const { routes, plan } = planRoutes([], { ref: "ORB-13" });
+    routes["GET /api/v1/agents/me/tasks"] = () => ({ body: { tasks: [{ ref: held, title: "x", status: "in_progress", projectId: "p1" }] } });
+    routes["GET /api/v1/tasks/ORB-13/runs"] = () => ({ body: { runs: [{ id: "r2", repo: "orbit-app", branch: null, endedAt: null }] } });
+    const s = await jade(routes);
+    const w = world({ server: s.url, extraEnv: fast });
+    const dir = repo(w.home, { branch: "feat/passkeys" });
+    await hook("session-start", start(dir), w.env);
+    await hook("post-tool-use", todoWrite(dir, [todo("Add the table")]), w.env);
+    await hook("post-tool-use", todoWrite(dir, [todo("Add the table", "completed")]), w.env);
+    assert.equal(s.calls.filter((c) => c.path === "/api/v1/pages/task/ORB-12/plan").length, 1, "not asked again for ORB-12");
+    held = "ORB-13";
+    await hook("post-tool-use", { session_id: "s-1", cwd: dir, tool_name: "Bash", tool_input: { command: "npx jadectl claim ORB-13" }, tool_response: { stdout: "" } }, w.env);
+    await hook("post-tool-use", todoWrite(dir, [todo("Add the table", "completed"), todo("Write the route")]), w.env);
+    assert.deepEqual(plan.map((p) => [p.text, p.state]), [["Add the table", "done"], ["Write the route", "todo"]]);
+  });
+
 });
