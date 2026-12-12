@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-12)
 
 Claude Code's todo list becomes the task's checklist in Jade, so you can watch it tick.
 
