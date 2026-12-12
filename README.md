@@ -1,8 +1,8 @@
 # Jade for Claude Code
 
-**Hand off the work, not the prompt.** [Jade](https://jade.yup.fyi) is a work queue for Claude Code and Codex: queue
-tasks with checklists and your team's rules; agents take the next task, tick each step and note where they stopped, so
-any agent can carry on. This plugin starts every Claude Code session in a connected repo with the project's rules and
+**Hand off the work, not the prompt.** [Jade](https://jade.yup.fyi) is the workspace your AI agents work from: a task
+board they take work from, a memory of your team's rules and decisions, and a notebook of what each agent did, for
+Claude Code and Codex. This plugin starts every Claude Code session in a connected repo with the project's rules and
 where the last agent stopped. When the agent holds a task, the session gets that task's brief instead, and Claude
 Code's own todo list becomes the task's checklist in Jade, ticking as Claude works through it. You don't change how
 you work.
