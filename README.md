@@ -1,10 +1,11 @@
 # Jade for Claude Code
 
-**Tell your agents once.** This plugin starts every Claude Code session in a connected repo with the project's
-rules, its decisions and where the last agent stopped, before anyone claims a task. When the agent holds a task,
-the session gets that task's brief instead (where it stands, what's settled, the rules for the files you're
-touching), and the plugin keeps the task's progress, checklist and checkpoints current while you work: Claude
-Code's own todo list becomes the task's checklist in Jade, so you can watch it tick. You don't change how you work.
+**Hand off the work, not the prompt.** [Jade](https://jade.yup.fyi) is a work queue for Claude Code and Codex: queue
+tasks with checklists and your team's rules; agents take the next task, tick each step and note where they stopped, so
+any agent can carry on. This plugin starts every Claude Code session in a connected repo with the project's rules and
+where the last agent stopped. When the agent holds a task, the session gets that task's brief instead, and Claude
+Code's own todo list becomes the task's checklist in Jade, ticking as Claude works through it. You don't change how
+you work.
 
 [![CI](https://github.com/YashvanthSankar/jade-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/YashvanthSankar/jade-plugin/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
