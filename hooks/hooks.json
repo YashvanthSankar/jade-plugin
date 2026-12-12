@@ -1,5 +1,5 @@
 {
-  "description": "Jade: brief the session from its task, then keep the task's progress and checkpoints current. Every hook exits 0 and stays quiet when there is nothing to say.",
+  "description": "Jade: brief the session from its task, then keep the task's progress, checklist and checkpoints current. Every hook exits 0 and stays quiet when there is nothing to say.",
   "hooks": {
     "SessionStart": [
       {
@@ -10,7 +10,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*__(checkpoint|report_progress|complete_task|release_task|claim_task|next_task)",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|TodoWrite|TaskCreate|TaskUpdate|ExitPlanMode|mcp__.*__(checkpoint|report_progress|complete_task|release_task|claim_task|next_task)",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.mjs", "post-tool-use"], "async": true, "timeout": 30 }
         ]

@@ -37,9 +37,9 @@ async function readCapped(res, max) {
  * @param {{ server: string, key: string }} auth
  * @param {string} method
  * @param {string} path
- * @param {{ query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number, session?: string }} [opts]
+ * @param {{ query?: Record<string, string | undefined>, body?: unknown, timeoutMs?: number, session?: string, maxBytes?: number }} [opts]
  */
-export async function call(auth, method, path, { query, body, timeoutMs = 4000, session } = {}) {
+export async function call(auth, method, path, { query, body, timeoutMs = 4000, session, maxBytes = MAX_BODY } = {}) {
   const url = new URL(`${auth.server}/api/v1${path}`);
   for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
   const headers = { accept: "application/json", "user-agent": `jade-plugin/${VERSION}`, authorization: `Bearer ${auth.key}` };
@@ -56,7 +56,7 @@ export async function call(auth, method, path, { query, body, timeoutMs = 4000, 
     }
     let text = "";
     try {
-      text = await readCapped(res, MAX_BODY);
+      text = await readCapped(res, maxBytes);
     } catch (e) {
       if (e instanceof ApiError) throw e;
       throw new ApiError(0, ctrl.signal.aborted ? "timeout" : "network");

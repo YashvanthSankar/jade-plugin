@@ -135,6 +135,25 @@ export class Store {
     }
   }
 
+  /**
+   * Like updateSession, but the patch is computed from the state as read under the lock (`fn(state)` returns the
+   * patch, or null to change nothing). For changes that build on what is there (a task list, one item at a time).
+   */
+  mutateSession(sessionId, fn) {
+    const release = this.lock(sessionId, "state", 1000);
+    if (!release) return null;
+    try {
+      const cur = this.loadSession(sessionId);
+      const patch = fn(cur);
+      if (!patch) return cur;
+      const next = { ...cur, ...patch };
+      this.writeJson(this.sessionFile(sessionId), next);
+      return next;
+    } finally {
+      release();
+    }
+  }
+
   /** Files touched, appended one per line (several PostToolUse hooks can run at once; appends don't clash). */
   addTouched(sessionId, files) {
     if (!files.length) return;

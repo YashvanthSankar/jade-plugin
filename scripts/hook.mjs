@@ -4,7 +4,9 @@
  *
  * Rules every event keeps (Claude Code must not notice us unless we have something to say):
  *  - exit 0 on every path, including errors (fail open); never `decision: block`;
- *  - stdout only for SessionStart's brief (the task's, else the repo's project brief, else one line); nothing else prints;
+ *  - stdout only for SessionStart's brief (the task's, else the repo's project brief, else one line), and for people's
+ *    comments that came back while PostToolUse updated the task's checklist (Jade counts them as read, so Claude gets
+ *    them on its next turn); nothing else prints;
  *  - SessionStart answers within ~0.75 s (live, else the last brief for this repo, else nothing);
  *  - network work after a turn (Stop, PreCompact, SessionEnd) runs in a detached background process.
  */
@@ -12,13 +14,14 @@ import { closeSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ApiError, call } from "./lib/api.mjs";
-import { budgetFromEnv, emptyLine, fetchBrief, fetchRepoBrief, formatContext, pausedLine, unlinkedLine } from "./lib/brief.mjs";
+import { CONTEXT_CAP, budgetFromEnv, clean, emptyLine, fetchBrief, fetchRepoBrief, formatContext, pausedLine, unlinkedLine } from "./lib/brief.mjs";
 import { repoClaudeMdHashes } from "./lib/claudemd.mjs";
 import { checkpointDraft, clip, manualCheckpointIn, progressSummary, progressText, redactSecrets, statsSignature } from "./lib/capture.mjs";
 import { dataDir, disabled, resolveAuth } from "./lib/config.mjs";
 import { changedFiles, diffStats, repoInfo, repoRelative, secretishPath } from "./lib/git.mjs";
 import { Store, hash } from "./lib/state.mjs";
 import { findTask } from "./lib/task.mjs";
+import { applyTaskTool, fromTodoWrite, normStep, planChanges, stepsFromPlan, todoSignature } from "./lib/todos.mjs";
 
 const env = process.env;
 /** SessionStart's answer is due this long after the process started (Node's own startup included). */
@@ -32,6 +35,15 @@ const CHECKPOINT_EVERY_MS = 5 * 60_000;
 const TASK_RECHECK_MS = 2 * 60_000;
 const HEARTBEAT_EVERY_MS = 10 * 60_000;
 const CLIENT = "Claude Code";
+/** Claude Code's list mirrored into the task's checklist: at most one sync per 5 s, after a short wait for a burst. */
+const envMs = (name, dflt) => (env[name] !== undefined && env[name] !== "" && Number(env[name]) >= 0 ? Number(env[name]) : dflt);
+const TODO_EVERY_MS = envMs("JADE_PLUGIN_TODO_EVERY_MS", 5000);
+const TODO_SETTLE_MS = envMs("JADE_PLUGIN_TODO_SETTLE_MS", 1000);
+/** One process stops starting syncs (and requests) after this long; what is left goes with the next event. */
+const TODO_BUDGET_MS = 20_000;
+/** Plan writes per sync (one replace plus ticks); the rest go in the next. */
+const TODO_MAX_WRITES = 25;
+const TODO_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate", "ExitPlanMode"]);
 /** The "not linked" line shows at most once per repo in this long. */
 const UNLINKED_NOTICE_MS = 30 * 24 * 3600_000;
 /** Work SessionStart leaves until its answer is on stdout. */
@@ -290,11 +302,16 @@ function relativeToRepo(file, root) {
 
 const JADE_MCP = /^mcp__(?:jade|plugin_jade_jade)__([a-z_]+)$/;
 
+/** Returns what to print (people's comments from a checklist sync), or nothing. */
 async function postToolUse(input, store, auth) {
   const sid = input.session_id;
   const cwd = cwdOf(input);
   const tool = String(input.tool_name ?? "");
   const ti = input.tool_input && typeof input.tool_input === "object" ? input.tool_input : {};
+  if (TODO_TOOLS.has(tool)) {
+    if (!captureTodos(store, sid, tool, ti, input.tool_response)) return;
+    return commentsOutput(await syncTodos(store, auth, sid, cwd));
+  }
   const { st } = await sessionContext(store, auth, sid, cwd, { resolveTask: false });
 
   if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
@@ -317,6 +334,131 @@ async function postToolUse(input, store, auth) {
     return;
   }
   await flushProgress(store, auth, sid, cwd);
+  // A list change that didn't go out yet (a sync that ran out of time or failed) goes with the next edit or command.
+  if (st.todos?.items?.length && !st.todoSync?.off && st.todoSync?.sig !== todoSignature(st.todos.items)) {
+    return commentsOutput(await syncTodos(store, auth, sid, cwd));
+  }
+}
+
+/* ---------------------------------------------------------------- Claude Code's list → the task's checklist */
+
+/**
+ * Keeps the session's own list (TodoWrite's, the task tools', or the approved plan's steps) in the session state.
+ * Text is redacted and trimmed here, so nothing else is ever stored or sent. True when the list changed.
+ */
+function captureTodos(store, sid, tool, ti, response) {
+  const before = store.loadSession(sid).todos?.items;
+  const next = store.mutateSession(sid, (st) => {
+    const cur = st.todos && Array.isArray(st.todos.items) ? st.todos : null;
+    if (tool === "TodoWrite") return { todos: { source: "todo", items: fromTodoWrite(ti), at: Date.now() } };
+    if (tool === "ExitPlanMode") {
+      // An approved plan only stands in until Claude keeps a list of its own; it never replaces that list.
+      if (cur && cur.source !== "plan" && cur.items.length) return null;
+      const r = response && typeof response === "object" ? response : {};
+      const plan = typeof r.plan === "string" ? r.plan : typeof ti.plan === "string" ? ti.plan : "";
+      const items = stepsFromPlan(plan).map((text) => ({ text, status: "pending" }));
+      return items.length ? { todos: { source: "plan", items, at: Date.now() } } : null;
+    }
+    const items = applyTaskTool(cur?.source === "tasks" ? cur.items : [], tool, ti, response);
+    return items ? { todos: { source: "tasks", items, at: Date.now() } } : null;
+  });
+  const after = next?.todos?.items;
+  return !!after && JSON.stringify(after) !== JSON.stringify(before);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Sends the session's list to the task's checklist when it changed: at most once per 5 s per session, one process
+ * at a time (a busy one picks up what the others captured). Only for a task this session holds. Never throws.
+ * Returns people's comments that came back with the plan writes.
+ */
+async function syncTodos(store, auth, sid, cwd) {
+  const release = store.lock(sid, "todo-sync", 0);
+  if (!release) return [];
+  const said = [];
+  const t0 = Date.now();
+  const deadline = t0 + TODO_BUDGET_MS;
+  try {
+    for (let round = 0; round < 4; round++) {
+      const now = store.loadSession(sid);
+      // After a sync: go on only when the list changed meanwhile (another hook captured more).
+      if (round > 0 && (!now.todos?.items?.length || now.todoSync?.sig === todoSignature(now.todos.items))) break;
+      const last = Number(now.todoSync?.at ?? 0);
+      const wait = Math.max(round === 0 ? TODO_SETTLE_MS : 0, last + TODO_EVERY_MS - Date.now());
+      if (Date.now() + wait > deadline) break;
+      if (wait > 0) await sleep(wait);
+      const { st, task } = await sessionContext(store, auth, sid, cwd);
+      const items = st.todos?.items ?? [];
+      const prev = st.todoSync ?? {};
+      if (!task || !items.length || prev.off) break;
+      const sig = todoSignature(items);
+      // Sent already: to this task, or (the session took another task since) to the task the list was made for.
+      if (prev.sig === sig) break;
+      store.updateSession(sid, { todoSync: { ...prev, at: Date.now() } });
+      try {
+        const r = await pushTodos(auth, sid, task, items, prev, deadline, said);
+        store.updateSession(sid, { todoSync: { task, owned: r.owned, at: Date.now(), ...(r.complete ? { sig } : { sig: prev.task === task ? prev.sig : null }) } });
+        if (!r.complete) break;
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+          // A Jade without task pages (or the task is gone): stop trying in this session.
+          store.updateSession(sid, { todoSync: { ...prev, off: true, at: Date.now() } });
+        } else if (gone(e)) dropTask(store, sid);
+        else store.log(`todos: ${e?.message ?? e}`);
+        break;
+      }
+    }
+  } catch (e) {
+    store.log(`todos: ${e?.message ?? e}`);
+  } finally {
+    release();
+  }
+  return said;
+}
+
+/**
+ * One sync: read the task's checklist (`GET /pages/task/:ref`, which marks nothing read), then set it (`POST
+ * /pages/task/:ref/plan` with steps) when it is empty or the plugin's own, and tick steps (`{ step, state }`).
+ */
+async function pushTodos(auth, sid, task, items, prev, deadline, said) {
+  const path = `/pages/task/${encodeURIComponent(task)}`;
+  const page = await call(auth, "GET", path, { session: sid, timeoutMs: 6000, maxBytes: 4 * 1024 * 1024 });
+  if (!Array.isArray(page?.plan)) throw new ApiError(404, "no_plan");
+  const server = page.plan.map((b) => ({ text: String(b?.body?.text ?? ""), state: b?.body?.state ?? "todo", by: b?.author?.type ?? null }));
+  // The plugin's own checklist: the one it wrote for this task in this session, text unchanged, written by an agent.
+  const owned =
+    prev.task === task &&
+    Array.isArray(prev.owned) &&
+    prev.owned.length === server.length &&
+    server.every((s, i) => s.by === "agent" && normStep(s.text) === prev.owned[i]);
+  const { replace, ticks } = planChanges(server, items, { owned });
+  let mine = owned ? prev.owned : null;
+  const post = async (body) => {
+    const r = await call(auth, "POST", `${path}/plan`, { session: sid, body, timeoutMs: 4000 });
+    if (typeof r?.commentsText === "string" && r.commentsText.trim()) said.push(r.commentsText);
+  };
+  let writes = 0;
+  if (replace) {
+    await post({ steps: replace });
+    writes++;
+    mine = replace.map(normStep);
+  }
+  for (const t of ticks) {
+    if (writes >= TODO_MAX_WRITES || Date.now() > deadline) return { complete: false, owned: mine };
+    await post(t);
+    writes++;
+  }
+  return { complete: true, owned: mine };
+}
+
+/** People's comments for Claude's next turn (an async hook's additionalContext), redacted and capped. */
+function commentsOutput(said) {
+  if (!said?.length) return;
+  const text = redactSecrets(clean(said.join("\n\n"))).trim();
+  if (!text) return;
+  const head = "Jade: people's comments on your task (they came back while the jade plugin updated its checklist; Jade counts them as read):\n";
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: clip(head + text, CONTEXT_CAP - 100) } });
 }
 
 /** The agent took a (new) task: look it up again on the next event. */
@@ -424,8 +566,11 @@ async function main() {
       afterAnswer?.();
       return;
     }
-    case "post-tool-use":
-      return postToolUse(input, store, auth);
+    case "post-tool-use": {
+      const out = await postToolUse(input, store, auth);
+      if (out) await write(out);
+      return;
+    }
     case "stop":
       return stop(input, store);
     case "pre-compact":
