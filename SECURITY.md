@@ -5,8 +5,7 @@ welcome.
 
 ## Reporting a vulnerability
 
-Please **don't open a public issue**. Email **yashvanth@yashvanth.com**, or use GitHub's
-[private vulnerability reporting](https://github.com/YashvanthSankar/jade-plugin/security/advisories/new), with
+Please **don't open a public issue**. Write through [jade.yup.fyi/contact](https://jade.yup.fyi/contact) with
 what you found, its impact, and steps to reproduce.
 
 ## What the plugin already does

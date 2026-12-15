@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Ready for Anthropic's plugin directory.
+
+- The MCP server's address is the `mcp_url` plugin option (`https://jade.yup.fyi/mcp` by default; nothing to set
+  on install). The directory accepts only an `https://` address or a plugin option there, so
+  `${JADE_SERVER:-…}` is gone. Self-hosted: set `mcp_url` with `/plugin configure jade@jade`; `JADE_SERVER`
+  still picks the hooks' server.
+- `plugin.json` declares the one host the plugin reaches (`network.hosts`: jade.yup.fyi) and a listing icon.
+- README: a "Data and network" section with every request the hooks make, what each carries, and what never
+  leaves the machine. Security reports go through jade.yup.fyi/contact.
+
 ## 0.3.0 (2026-12-12)
 
 Claude Code's todo list becomes the task's checklist in Jade, so you can watch it tick.

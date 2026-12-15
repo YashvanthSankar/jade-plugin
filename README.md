@@ -93,9 +93,7 @@ Needs Claude Code 2.1.238 or newer for the bundled MCP server's key helper; the 
 From inside Claude Code you can also type `/plugin marketplace add YashvanthSankar/jade-plugin`, then
 `/plugin install jade@jade`.
 
-**Self-hosting Jade?** Connect with `npx jadectl connect --server https://jade.your-company.com` and set
-`JADE_SERVER` to the same address in the environment Claude Code starts from (the MCP server address is read
-from it). `JADE_SERVER` can only choose among servers jadectl connected: a key is never sent anywhere else.
+**Self-hosting Jade?** See [Use your own Jade server](#use-your-own-jade-server).
 
 ## What it does
 
@@ -142,7 +140,59 @@ name is in the repo name (`orb-api`, `orbit-app`). Otherwise it sends nothing at
 only one task: no brief request, no progress, no checkpoint. If two tasks match, it does nothing too. Claim one
 here with `npx jadectl@0.1.6 next` (or ask Claude to "take the next Jade task") and the plugin picks it up.
 
-## Privacy
+## Data and network
+
+### Where it connects
+
+The plugin talks to **one host: your Jade server**, which is `https://jade.yup.fyi` unless you
+[use your own](#use-your-own-jade-server). It sends nothing to anyone else: no analytics, no telemetry, no third
+parties. If no Jade key is set up on this machine (`npx jadectl connect`), the hooks send nothing, and Claude
+Code's connection to the MCP server carries no key.
+
+- **The hooks** call Jade's REST API at `<server>/api/v1` over HTTPS. Each request carries your agent key as
+  `Authorization: Bearer …` and the plugin's name and version as the user agent; most also carry Claude Code's
+  session id (`x-jade-session`). Requests time out after a few seconds and never follow a redirect.
+- **The bundled MCP server** is `https://jade.yup.fyi/mcp` (the `mcp_url` option). Claude Code connects to it
+  and calls it only when Claude uses a Jade tool. A tool call carries the arguments Claude writes for it, such
+  as a task ref or a note.
+- **Git** runs on your machine only, to read the repo's name, branch and changed files. The plugin never fetches,
+  pushes or writes to your repo.
+- **The skill** tells Claude to use `npx jadectl@0.1.6` for some steps. npm downloads jadectl from the npm
+  registry the first time, and Claude Code asks you before it runs a command, as with any Bash command.
+
+### What is sent, and when
+
+| When | Request | What it carries |
+| :- | :- | :- |
+| Session start | `GET /agents/me/tasks`, and, to tell which held task belongs to this repo, `GET /tasks/{ref}/runs` and `GET /projects` | Nothing beyond the key |
+| Session start | `POST /brief` (older servers: `GET /tasks/{ref}/resume`) | The task ref, or the repo's name and folder name (never the remote URL); up to 40 changed file paths on this branch; hashes of your CLAUDE.md lines (never the lines); the brief size |
+| After edits and commands, at most every 2 minutes | `POST /events` and `POST /tasks/{ref}/progress` | Repo-relative paths of edited files, a command count, the repo name and branch name |
+| When Claude updates its todo list or a plan is approved | `GET` and `POST /pages/task/{ref}/plan` | Step texts (secrets removed, at most 50 steps of 500 characters) and each step's state |
+| End of a turn, before compaction, session end | `POST /tasks/{ref}/checkpoint` | *Done*: the first paragraph of Claude's last message (at most 300 characters, secrets removed); *next* if Claude stated one; changed file paths with line counts |
+
+Everything after session start happens only for a task this session holds. A session with no task here sends
+only the session-start requests.
+
+### What never leaves your machine
+
+Your prompts, Claude's replies (beyond the 300-character checkpoint summary), transcripts, file contents, diffs,
+shell commands and their output, CLAUDE.md text, your git remote URL, files outside the repo, and secret-like
+files (their names included). The plugin also keeps its own state on your machine only: cached briefs,
+per-session state and compaction snapshots in Claude Code's plugin data folder. Session files go after a week,
+cached briefs after 30 days, and the whole folder when you uninstall.
+
+### Use your own Jade server
+
+1. Connect this machine to your server: `npx jadectl connect --server https://jade.your-company.com`.
+2. For the hooks, set `JADE_SERVER=https://jade.your-company.com` in the environment Claude Code starts from.
+3. For the MCP server, set the plugin's `mcp_url` option to `https://jade.your-company.com/mcp`: run
+   `/plugin configure jade@jade` in Claude Code, or install with
+   `claude plugin install jade@jade --config mcp_url=https://jade.your-company.com/mcp`.
+
+A key only goes to a server jadectl connected. A `JADE_SERVER` anywhere else turns the hooks off, and an
+`mcp_url` anywhere else gets no key, rather than your key going somewhere new.
+
+### Privacy
 
 - **Transcripts never leave your machine.** The plugin sends structured events only: task refs, repo-relative
   file paths, line counts, a command count, and a trimmed summary of Claude's last message for checkpoints.
@@ -177,7 +227,7 @@ All optional, as environment variables in the shell Claude Code starts from:
 | :- | :- |
 | `JADE_PLUGIN_DISABLE=1` | Turns every hook off without uninstalling. |
 | `JADE_BRIEF_BUDGET=2500` | Brief size in tokens (500–4000). Default: your workspace's setting. |
-| `JADE_SERVER` | Which of the servers jadectl connected to use (self-hosted). Any other address turns the hooks off. |
+| `JADE_SERVER` | Which of the servers jadectl connected the hooks use (self-hosted). Any other address turns the hooks off. The MCP server's address is the `mcp_url` plugin option. |
 | `JADE_KEY` | Use this agent key instead of jadectl's. Sent only to jadectl's server (or jade.yup.fyi without jadectl). |
 | `JADE_PLUGIN_DEBUG=1` | Log hook errors to `plugin.log` in the plugin's data folder. |
 
