@@ -343,6 +343,15 @@ describe("plugin files", () => {
     assert.equal(m.headersHelper, "node scripts/mcp-headers.mjs");
   });
 
+  it("the MCP address is a plugin option (the directory accepts only https or ${user_config.KEY}), jade.yup.fyi by default", () => {
+    const m = json(".mcp.json").mcpServers.jade;
+    assert.equal(m.url, "${user_config.mcp_url}");
+    const p = json(".claude-plugin/plugin.json");
+    assert.equal(p.userConfig.mcp_url.default, "https://jade.yup.fyi/mcp");
+    assert.ok(!p.userConfig.mcp_url.required);
+    assert.deepEqual(p.network.hosts, ["jade.yup.fyi"]);
+  });
+
   it("the marketplace lists this repo as the plugin", () => {
     const mk = json(".claude-plugin/marketplace.json");
     assert.equal(mk.name, "jade");

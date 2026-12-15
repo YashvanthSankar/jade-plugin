@@ -2,7 +2,7 @@
   "mcpServers": {
     "jade": {
       "type": "http",
-      "url": "${JADE_SERVER:-https://jade.yup.fyi}/mcp",
+      "url": "${user_config.mcp_url}",
       "headersHelper": "node scripts/mcp-headers.mjs"
     }
   }

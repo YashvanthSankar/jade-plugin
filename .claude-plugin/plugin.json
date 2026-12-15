@@ -22,5 +22,18 @@
   "privacyPolicyUrl": "https://jade.yup.fyi/privacy",
   "termsOfServiceUrl": "https://jade.yup.fyi/terms",
   "supportUrl": "https://github.com/YashvanthSankar/jade-plugin/issues",
-  "documentationUrl": "https://github.com/YashvanthSankar/jade-plugin#readme"
+  "documentationUrl": "https://github.com/YashvanthSankar/jade-plugin#readme",
+  "network": {
+    "hosts": [
+      "jade.yup.fyi"
+    ]
+  },
+  "userConfig": {
+    "mcp_url": {
+      "type": "string",
+      "title": "Jade MCP server",
+      "description": "The address of your Jade server's MCP endpoint. Leave it as it is for jade.yup.fyi. Self-hosting: https://jade.your-company.com/mcp (a server you connected with npx jadectl connect --server; the key is only sent to a server jadectl connected).",
+      "default": "https://jade.yup.fyi/mcp"
+    }
+  }
 }
