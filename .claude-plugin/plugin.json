@@ -19,6 +19,7 @@
     "mission-control",
     "mcp"
   ],
+  "icon": "./.claude-plugin/icon.png",
   "privacyPolicyUrl": "https://jade.yup.fyi/privacy",
   "termsOfServiceUrl": "https://jade.yup.fyi/terms",
   "supportUrl": "https://github.com/YashvanthSankar/jade-plugin/issues",
