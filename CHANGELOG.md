@@ -11,6 +11,7 @@ Ready for Anthropic's plugin directory.
 - `plugin.json` declares the one host the plugin reaches (`network.hosts`: jade.yup.fyi) and a listing icon.
 - README: a "Data and network" section with every request the hooks make, what each carries, and what never
   leaves the machine. Security reports go through jade.yup.fyi/contact.
+- The skill, the brief and the README pin `npx jadectl@0.1.7`.
 
 ## 0.3.0 (2026-12-12)
 
