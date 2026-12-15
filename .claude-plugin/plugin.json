@@ -1,7 +1,7 @@
 {
   "name": "jade",
   "displayName": "Jade",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Tell your agents once. Every Claude Code session in a connected repo starts with the project's rules, decisions and where the last agent stopped; a claimed task gets its own brief, its progress and checkpoints stay current while you work, and Claude Code's todo list becomes its checklist. No change in how you work.",
   "author": {
     "name": "Yashvanth S",

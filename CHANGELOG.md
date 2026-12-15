@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (2026-12-15)
+
+- Uses jadectl 0.1.8 (OpenCode and Pi in `jadectl connect`, `jadectl import --issues`, quoted task text in `jadectl next`).
+
 ## 0.3.1 (2026-12-15)
 
 Ready for Anthropic's plugin directory.
